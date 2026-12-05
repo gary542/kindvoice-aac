@@ -1,0 +1,103 @@
+@import "tailwindcss";
+
+:root {
+  --kv-bg: #F5F8F7;
+  --kv-surface: #FFFFFF;
+  --kv-surface-soft: #ECF2F0;
+  --kv-border: #D4E0DC;
+  --kv-ink: #16242B;
+  --kv-ink-muted: #4C626C;
+  --kv-brand: #1F6F78;
+  --kv-brand-dark: #15535A;
+  --kv-brand-soft: #E3F3F1;
+  --kv-sos: #C84630;
+  --kv-sos-soft: #FDE5E1;
+  --kv-success: #257A4B;
+}
+
+[data-sensory-theme="high-contrast"] {
+  --kv-bg: #FFFFFF;
+  --kv-surface: #FFFFFF;
+  --kv-surface-soft: #F3F4F6;
+  --kv-border: #000000;
+  --kv-ink: #000000;
+  --kv-ink-muted: #111827;
+  --kv-brand: #004E59;
+  --kv-brand-dark: #00343B;
+  --kv-brand-soft: #D7F5F2;
+  --kv-sos: #B91C1C;
+  --kv-sos-soft: #FEE2E2;
+}
+
+[data-sensory-theme="dark-calm"] {
+  --kv-bg: #121A1E;
+  --kv-surface: #1A262C;
+  --kv-surface-soft: #223138;
+  --kv-border: #334852;
+  --kv-ink: #EEF4F3;
+  --kv-ink-muted: #A9BEC5;
+  --kv-brand: #3CA6B5;
+  --kv-brand-dark: #2B8794;
+  --kv-brand-soft: #16373D;
+  --kv-sos: #E86651;
+  --kv-sos-soft: #421C17;
+}
+
+@theme inline {
+  --font-sans: var(--font-lexend), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-fredoka), var(--font-lexend), ui-rounded, sans-serif;
+}
+
+/* Tactile communication tile depression like a physical AAC button */
+.aac-tile {
+  transition: transform 90ms ease, box-shadow 90ms ease, border-color 120ms ease;
+  box-shadow: 0 3px 0 0 rgba(22, 36, 43, 0.14);
+}
+.aac-tile:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 0 rgba(22, 36, 43, 0.14);
+}
+[data-reduced-motion="true"] *,
+[data-reduced-motion="true"] *::before,
+[data-reduced-motion="true"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}
+
+/* Switch auto-scanning ring */
+.scan-highlight {
+  outline: 4px solid #F59E0B !important;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 6px rgba(245, 158, 11, 0.28) !important;
+}
+
+/* Guided breathing gentle expansion */
+@keyframes calmBreathe {
+  0%, 100% {
+    transform: scale(0.84);
+  }
+  50% {
+    transform: scale(1.16);
+  }
+}
+.animate-calm-breathe {
+  animation: calmBreathe 8s ease-in-out infinite;
+}
+
+/* Clean low-tech laminated print layout */
+@media print {
+  body {
+    background: #FFFFFF !important;
+    color: #000000 !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-only {
+    display: block !important;
+  }
+  .print-break-before {
+    page-break-before: always;
+  }
+}

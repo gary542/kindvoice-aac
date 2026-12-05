@@ -1,0 +1,480 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KindVoice AAC — Interactive Architecture Viewer</title>
+  <style>
+    :root {
+      --bg: #F5F8F7;
+      --surface: #FFFFFF;
+      --border: #D4E0DC;
+      --ink: #16242B;
+      --muted: #4C626C;
+      --brand: #1F6F78;
+      --brand-soft: #E3F3F1;
+      --warn: #C84630;
+      --warn-soft: #FDE5E1;
+      --ok: #257A4B;
+      --ok-soft: #DCFCE7;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      background: var(--surface);
+      border-bottom: 2px solid var(--border);
+      padding: 16px 24px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    header h1 {
+      margin: 0;
+      font-size: 1.25rem;
+      color: var(--ink);
+    }
+    header p {
+      margin: 2px 0 0;
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    button {
+      font: inherit;
+      cursor: pointer;
+      border-radius: 10px;
+      border: 2px solid var(--border);
+      background: var(--surface);
+      color: var(--ink);
+      padding: 8px 14px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      transition: background 120ms, border-color 120ms, transform 80ms;
+    }
+    button:hover { border-color: var(--brand); }
+    button.primary {
+      background: var(--brand);
+      border-color: var(--brand);
+      color: #fff;
+    }
+    button.warn-active {
+      background: var(--warn);
+      border-color: var(--warn);
+      color: #fff;
+    }
+    main {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      gap: 20px;
+      padding: 20px 24px;
+      max-width: 1400px;
+      width: 100%;
+      margin: 0 auto;
+    }
+    @media (max-width: 960px) {
+      main { grid-template-columns: 1fr; }
+    }
+    .panel {
+      background: var(--surface);
+      border: 2px solid var(--border);
+      border-radius: 18px;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .panel-title {
+      font-size: 0.95rem;
+      font-weight: 700;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .map-grid {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .node {
+      border: 2px solid var(--border);
+      border-left: 6px solid var(--brand);
+      background: var(--bg);
+      border-radius: 14px;
+      padding: 14px 16px;
+      text-align: left;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      transition: all 140ms ease;
+    }
+    .node.active {
+      background: var(--brand-soft);
+      border-color: var(--brand);
+      box-shadow: 0 0 0 3px rgba(31, 111, 120, 0.2);
+    }
+    .node.fallback-mode {
+      border-left-color: var(--warn);
+    }
+    .node.fallback-mode.active {
+      background: var(--warn-soft);
+      border-color: var(--warn);
+      box-shadow: 0 0 0 3px rgba(200, 70, 48, 0.2);
+    }
+    .node-num {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      background: var(--brand);
+      color: #fff;
+      font-weight: 700;
+      font-size: 0.85rem;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .node.fallback-mode .node-num { background: var(--warn); }
+    .node-text { flex: 1; }
+    .node-title { font-weight: 700; font-size: 0.98rem; color: var(--ink); }
+    .node-sub { font-size: 0.82rem; color: var(--muted); margin-top: 2px; }
+    .arrow {
+      text-align: center;
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--brand);
+      padding: 2px 0;
+    }
+    .arrow.fallback { color: var(--warn); }
+    .detail-section {
+      border: 1.5px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 14px;
+      background: var(--bg);
+    }
+    .detail-section h3 {
+      margin: 0 0 6px;
+      font-size: 0.82rem;
+      color: var(--brand);
+      letter-spacing: 0.02em;
+    }
+    .detail-section.warn h3 { color: var(--warn); }
+    .detail-section ul {
+      margin: 0;
+      padding-left: 18px;
+      font-size: 0.88rem;
+      line-height: 1.5;
+    }
+    .chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .chip {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 4px 8px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.76rem;
+      color: var(--ink);
+    }
+    .badge {
+      font-size: 0.75rem;
+      font-weight: 700;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: var(--ok-soft);
+      color: var(--ok);
+    }
+    .badge.warn {
+      background: var(--warn-soft);
+      color: var(--warn);
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>KindVoice AAC &amp; Phonics — Interactive Architecture Viewer</h1>
+      <p>Click any process or use Step-Through Mode to inspect the end-to-end communication, phonics, and storage lifecycle.</p>
+    </div>
+    <div class="controls">
+      <button id="prevBtn" type="button">← Previous</button>
+      <button id="nextBtn" type="button" class="primary">Next Step →</button>
+      <button id="flowBtn" type="button">Flow: Normal</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="panel">
+      <div class="panel-title">
+        <span>System Process Map</span>
+        <span id="flowBadge" class="badge">Normal Flow</span>
+      </div>
+      <div id="mapGrid" class="map-grid"></div>
+    </section>
+
+    <section class="panel" id="detailPanel"></section>
+  </main>
+
+  <script>
+    const PROCESSES = [
+      {
+        id: "auth",
+        title: "1. Parent Auth & Auto-Seeding",
+        short: "Better Auth + Next.js 16 proxy.ts + Neon Postgres",
+        arrowNormal: "↓ Verified session + seeded child_profile & 96 AAC tiles",
+        arrowError: "↓ Unauthenticated -> 307 redirect to /sign-in",
+        actions: [
+          "Wired Better Auth with Drizzle PG adapter and 5-minute signed cookie cache",
+          "Added Next.js 16 proxy.ts synchronous cookie gate on /app/*",
+          "Built automatic child seeding (96 Fitzgerald Key tiles + 3 schedules)"
+        ],
+        inputs: "Parent email/password sign-up or sign-in, or request to /app",
+        stepsNormal: [
+          "proxy.ts checks Better Auth session cookie synchronously",
+          "Server Component verifies real session via auth.api.getSession()",
+          "ensureParentHasChild() creates starter boards if this is a brand-new parent",
+          "Hydrates KindVoiceWorkspace in Child Mode"
+        ],
+        stepsError: [
+          "Missing/expired session cookie -> proxy.ts returns 307 to /sign-in?next=/app",
+          "Invalid credentials -> Better Auth returns safe error banner without leaking user existence",
+          "API call without valid session -> returns 401 Unauthorized"
+        ],
+        outputs: "Hydrated child profile, AAC tiles, schedules, phonics progress, and activity log",
+        files: ["src/lib/auth.ts", "src/proxy.ts", "src/lib/child-seed.ts", "src/app/app/page.tsx"]
+      },
+      {
+        id: "talk",
+        title: "2. Talk AAC Board & Voice Engine",
+        short: "Fitzgerald Key + LAMP Lock + WordPower + Switch Scanning",
+        arrowNormal: "↓ Instant UK/US speech + async POST /api/logs",
+        arrowError: "↓ Custom audio missing/offline -> automatic Web Speech TTS fallback",
+        actions: [
+          "Built TalkBoard with progressive grid sizes (2x2 to 6x4) and Fitzgerald Key styling",
+          "Added LAMP-style consistent pinned Core spots and WordPower next-word predictions",
+          "Added Tap Dwell anti-double-tap guard and single-switch Space/Enter scanning"
+        ],
+        inputs: "Child tile tap, prediction chip tap, or Space/Enter switch press",
+        stepsNormal: [
+          "Dwell guard checks elapsed milliseconds against child.tapDelayMs",
+          "Folder tiles open topic boards while keeping pinned Core tiles fixed",
+          "Word tiles speak immediately and append to the Sentence Strip",
+          "Speak button highlights each word sequentially and logs sentence asynchronously"
+        ],
+        stepsError: [
+          "Tap faster than tapDelayMs -> ignored silently to prevent accidental tremor repeats",
+          "Custom family voice clip fails to stream -> speakTileAudio() falls back to Web Speech TTS",
+          "Network offline during POST /api/logs -> swallowed gracefully so child's voice never stalls"
+        ],
+        outputs: "Spoken UK/US voice audio and communication_log record",
+        files: ["src/components/TalkBoard.tsx", "src/lib/speech.ts", "src/components/AacSymbol.tsx", "src/data/aac-defaults.ts"]
+      },
+      {
+        id: "calm",
+        title: "3. Distress, Pain Map & Routine Supports",
+        short: "1-Tap SOS + Zones of Regulation + Body Pain Map + First–Then",
+        arrowNormal: "↓ Spoken comfort/need + Neon schedule & log sync",
+        arrowError: "↓ Optimistic local tick-off keeps UI calm even on weak Wi-Fi",
+        actions: [
+          "Added always-visible SOS Help button and urgent overlay across all tabs",
+          "Built Zones of Regulation check-in, guided breathing bubble, and SVG Body Pain Map",
+          "Built Choiceworks-style First–Then board, visual checklists, and calm shrinking wait timer"
+        ],
+        inputs: "SOS tap, Zone selection, body-part hotspot tap, or schedule step check",
+        stepsNormal: [
+          "SOS or Zone tap speaks urgent/calm phrase immediately and presents coping options",
+          "Body Pain Map combines body region + intensity ('a little' / 'a lot') into clear speech",
+          "Routine step completion plays gentle chime and PATCHes /api/schedules"
+        ],
+        stepsError: [
+          "Reduced Motion enabled -> CSS suppresses breathing bubble scale animations",
+          "Slow network on schedule check -> optimistic React state updates immediately",
+          "Timer reaches 0 -> soft Web Audio chime instead of jarring alarm buzzer"
+        ],
+        outputs: "Immediate distress expression, saved schedule state, and SLT trigger logs",
+        files: ["src/components/CalmPainToolkit.tsx", "src/components/RoutineBoard.tsx", "src/app/api/schedules/route.ts"]
+      },
+      {
+        id: "phonics",
+        title: "4. Non-Verbal UK Phonics Studio (Phases 1–5)",
+        short: "Soundboard + Elkonin Boxes + Errorless Games + Symbol Keyboard",
+        arrowNormal: "↓ POST /api/phonics upserts attempts, successes & mastery",
+        arrowError: "↓ Wrong tile tap -> errorless gentle fade & spoken hint (no buzzers)",
+        actions: [
+          "Authored UK Synthetic Phonics Phases 1–5 dataset with pure sounds and fused digraphs",
+          "Built offline Web Audio synth for Phase 1 environmental sounds",
+          "Implemented interactive Elkonin sound boxes, errorless Listen & Match, and Avaz-style Symbol Keyboard"
+        ],
+        inputs: "Phase choice, phoneme tap, Elkonin chunk selection, or letter typing",
+        stepsNormal: [
+          "Plays pure phoneme or environmental Web Audio cue",
+          "Elkonin Sound Boxes validate left-to-right blending and chime on word completion",
+          "POST /api/phonics increments attempts/successes and marks mastered at 3 successes",
+          "Symbol Keyboard automatically displays matching AAC icons above spelled words"
+        ],
+        stepsError: [
+          "Incorrect Elkonin chunk -> speaks calm hint ('Listen carefully… the next sound is…')",
+          "Incorrect Listen & Match card -> softly dims card without harsh sound or red X",
+          "Offline practice -> audio & games continue uninterrupted without throwing errors"
+        ],
+        outputs: "Updated phonics_progress mastery rows and phonics milestone logs",
+        files: ["src/components/PhonicsStudio.tsx", "src/data/phonics-uk.ts", "src/app/api/phonics/route.ts"]
+      },
+      {
+        id: "parent",
+        title: "5. PIN-Gated Parent Hub & Private Media",
+        short: "Custom Tiles + Private Vercel Blob + Printable Passport & Board",
+        arrowNormal: "↓ Authenticated private Blob upload & Neon settings sync",
+        arrowError: "↓ Wrong PIN or cross-user media request -> blocked (403 / stays locked)",
+        actions: [
+          "Added 4-digit Parent PIN modal separating Child Mode from settings",
+          "Wired private Vercel Blob upload/streaming scoped to users/<parentUserId>/",
+          "Built in-browser MediaRecorder voice clip capture and @media print Passport + Core Board"
+        ],
+        inputs: "4-digit PIN, sensory settings, custom tile form, photo file, or mic recording",
+        stepsNormal: [
+          "Verifies PIN against activeChild.parentPin before rendering ParentHub",
+          "POST /api/media validates MIME/size (<4 MB) and stores in private Vercel Blob",
+          "GET /api/media verifies session ownership prefix before streaming private files",
+          "Print button outputs clean 2-page Communication Passport + laminate-ready Core Board"
+        ],
+        stepsError: [
+          "Incorrect PIN -> remains safely in Child Mode so child cannot alter boards",
+          "Cross-family pathname or path traversal on /api/media -> rejected with 403 Forbidden",
+          "Microphone permission denied -> shows clear inline notice and keeps TTS fallback"
+        ],
+        outputs: "Persisted sensory profile, private family media assets, and printable school sheets",
+        files: ["src/components/ParentHub.tsx", "src/app/api/media/route.ts", "src/app/api/tiles/route.ts", "src/app/api/children/[id]/route.ts"]
+      },
+      {
+        id: "diary",
+        title: "6. Daily & Weekend Photo Diary",
+        short: "Private Weekend Photos + Read-Aloud Stories + Show My Teacher",
+        arrowNormal: "✓ Full home–school communication loop complete",
+        arrowError: "↓ Missing photo or audio -> crisp AAC symbol & UK/US TTS fallback",
+        actions: [
+          "Added diary_entry Postgres table and /api/diary CRUD endpoint",
+          "Built Child DailyDiary with Read My Story, child reactions, Show My Teacher modal & Weekend News print view",
+          "Built ParentDiaryEditor with private photo upload, optional voice recording, and full editing"
+        ],
+        inputs: "Parent weekend photo + story text, or child tap on Diary card / reaction / Show My Teacher",
+        stepsNormal: [
+          "Parent uploads weekend photo to private Vercel Blob via POST /api/media",
+          "Parent saves date, title, story text, feeling & category to POST/PATCH /api/diary",
+          "Child taps photo to hear story aloud, taps reaction pills, or opens Show My Teacher",
+          "Diary shares & reactions log to communication_log for parents and SLTs"
+        ],
+        stepsError: [
+          "No photo uploaded -> renders crisp AAC symbol banner chosen by parent",
+          "No voice clip recorded or audio blocked -> speakTileAudio() reads story via UK/US Web Speech TTS",
+          "Unauthenticated image fetch -> GET /api/media returns 401/403 so family photos stay private"
+        ],
+        outputs: "Saved weekend memories, spoken Monday news, and printable Weekend News sheets",
+        files: ["src/components/DailyDiary.tsx", "src/components/ParentDiaryEditor.tsx", "src/app/api/diary/route.ts"]
+      }
+    ];
+
+    let activeIdx = 0;
+    let fallbackMode = false;
+
+    const mapGrid = document.getElementById("mapGrid");
+    const detailPanel = document.getElementById("detailPanel");
+    const flowBtn = document.getElementById("flowBtn");
+    const flowBadge = document.getElementById("flowBadge");
+
+    function render() {
+      flowBtn.textContent = fallbackMode ? "Flow: Error / Fallback Paths" : "Flow: Normal";
+      flowBtn.className = fallbackMode ? "warn-active" : "";
+      flowBadge.textContent = fallbackMode ? "Error / Fallback Paths" : "Normal Flow";
+      flowBadge.className = fallbackMode ? "badge warn" : "badge";
+
+      mapGrid.innerHTML = "";
+      PROCESSES.forEach((p, idx) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = `node ${idx === activeIdx ? "active" : ""} ${fallbackMode ? "fallback-mode" : ""}`;
+        btn.innerHTML = `
+          <span class="node-num">${idx + 1}</span>
+          <div class="node-text">
+            <div class="node-title">${p.title}</div>
+            <div class="node-sub">${p.short}</div>
+          </div>
+        `;
+        btn.addEventListener("click", () => { activeIdx = idx; render(); });
+        mapGrid.appendChild(btn);
+
+        if (idx < PROCESSES.length - 1) {
+          const arrow = document.createElement("div");
+          arrow.className = `arrow ${fallbackMode ? "fallback" : ""}`;
+          arrow.textContent = fallbackMode ? p.arrowError : p.arrowNormal;
+          mapGrid.appendChild(arrow);
+        }
+      });
+
+      const current = PROCESSES[activeIdx];
+      const steps = fallbackMode ? current.stepsError : current.stepsNormal;
+      detailPanel.innerHTML = `
+        <div class="panel-title">
+          <span>${current.title}</span>
+          <span style="font-size:0.8rem">Step ${activeIdx + 1} of ${PROCESSES.length}</span>
+        </div>
+        <div class="detail-section">
+          <h3>Actions Taken</h3>
+          <ul>${current.actions.map(a => `<li>${a}</li>`).join("")}</ul>
+        </div>
+        <div class="detail-section">
+          <h3>Inputs &amp; Triggers</h3>
+          <p style="margin:0;font-size:0.88rem">${current.inputs}</p>
+        </div>
+        <div class="detail-section ${fallbackMode ? "warn" : ""}">
+          <h3>${fallbackMode ? "Error & Fallback Mechanics" : "Internal Steps (Normal Flow)"}</h3>
+          <ul>${steps.map(s => `<li>${s}</li>`).join("")}</ul>
+        </div>
+        <div class="detail-section">
+          <h3>Outputs &amp; Handoffs</h3>
+          <p style="margin:0;font-size:0.88rem">${current.outputs}</p>
+        </div>
+        <div class="detail-section">
+          <h3>Files Created / Wired</h3>
+          <div class="chips">${current.files.map(f => `<span class="chip">${f}</span>`).join("")}</div>
+        </div>
+      `;
+    }
+
+    document.getElementById("prevBtn").addEventListener("click", () => {
+      activeIdx = (activeIdx - 1 + PROCESSES.length) % PROCESSES.length;
+      render();
+    });
+    document.getElementById("nextBtn").addEventListener("click", () => {
+      activeIdx = (activeIdx + 1) % PROCESSES.length;
+      render();
+    });
+    flowBtn.addEventListener("click", () => {
+      fallbackMode = !fallbackMode;
+      render();
+    });
+
+    render();
+  </script>
+</body>
+</html>

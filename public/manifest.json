@@ -1,0 +1,17 @@
+{
+  "name": "KindVoice — AAC & Non-Verbal Phonics",
+  "short_name": "KindVoice",
+  "description": "Calm AAC communication boards, distress & pain toolkit, visual schedules, and UK Synthetic Phonics studio.",
+  "start_url": "/app",
+  "display": "standalone",
+  "background_color": "#F5F8F7",
+  "theme_color": "#1F6F78",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
