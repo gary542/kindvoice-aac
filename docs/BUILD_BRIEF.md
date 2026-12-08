@@ -159,6 +159,31 @@ flowchart TD
     I -- "Passes Gates" --> J["Promote Winner -> src/lib/voice-config.ts"]
 ```
 
+### Process G: Warm Neural Voice Engine, RIFF/C2PA Sanitizer & Voice Eval Loop (`src/lib/audio-pcm.ts`, `src/app/api/tts/route.ts`, `src/lib/voice-config.ts`, `src/lib/speech.ts`, `evals/voice/`)
+1. **Context-Steered Personas:** Four distinct personas (`warm-uk-gentle` / `Sulafat`, `warm-uk-friendly` / `Puck`, `warm-uk-storyteller` / `Kore`, `warm-us-gentle` / `Aoede`) with Google's official `#### TRANSCRIPT` director prompt delimiter so style instructions steer tone without ever being spoken aloud, plus ranked gender- and accent-matched OS device fallback voices.
+2. **RIFF/C2PA Chunk Extraction & Sensory-Safe PCM Conditioning (`audio-pcm.ts`):**
+   - `gemini-3.8-flash-tts` returns a full RIFF/WAVE container with an appended ~7.7 KB `C2PA` metadata chunk after the `data` chunk, while `gemini-2.5-flash-preview-tts` returns raw 24 kHz 16-bit mono PCM.
+   - `normalizeGeminiAudioToWav()` parses RIFF subchunks properly to extract **only** the `data` PCM payload (eliminating the C2PA "out-of-tune radio" trailing static burst), trims excess silence, caps peak amplitude at `-2.5 dBFS` (`24500/32768`, 0 digital clipping), applies smooth cosine fade-in (`10 ms`) & fade-out (`25 ms`) ramps, and wraps in a single clean 44-byte WAV header.
+3. **3-Tier Offline & Serverless Caching:** In-memory object URL (`< 5 ms`) → Browser Cache API (offline tablet playback + automatic legacy bucket pruning) → Private Vercel Blob (`tts-cache/iter4-clean-wav-pcm/...`) persisted reliably via Next.js `after()` so the serverless function never terminates mid-write, with automatic zero-quota in-place healing of legacy `iter3` cached clips.
+4. **Voice Eval Loop (`evals/voice/`):** 24 clinical AAC/SOS/Calm/Phonics/Diary prompts scored on acoustic warmth, pacing, loudness consistency, clipping (`<= -1.2 dB`), and a hard **Zero Tail-Static / Zero Nested-RIFF/C2PA** regression gate (`tailStaticFreePct === 100%`).
+
+```mermaid
+flowchart TD
+    Tap["Child Taps Tile / Sentence / Phonics"] --> Mem{"In-Memory or Browser Cache Hit?"}
+    Mem -- "Yes (<20ms / Offline)" --> Play["Play Clean WAV"]
+    Mem -- "No" --> API["POST /api/tts"]
+    API --> Blob{"Vercel Blob iter4 Cache Hit?"}
+    Blob -- "Yes (<30ms, $0)" --> Play
+    Blob -- "Legacy iter3 Hit" --> Heal["Auto-Heal: Strip Outer WAV + C2PA"]
+    Blob -- "Miss" --> Gem["Gemini TTS (v1beta, #### TRANSCRIPT)"]
+    Gem --> Norm["normalizeGeminiAudioToWav (Strip C2PA, -2.5 dBFS, Cosine Fades)"]
+    Heal --> After["Next.js after() -> Put iter4 Blob"]
+    Norm --> After
+    Norm --> Play
+    Heal --> Play
+    Gem -. "Rate limit / Offline Fallback" .-> Dev["Gender-Matched Enhanced Device Voice"]
+```
+
 ---
 
 ## 3. How Everything Knits Together
@@ -200,3 +225,6 @@ flowchart LR
   - Custom audio clips gracefully fall back to Web Speech TTS if offline or unsupported.
   - Parent PIN lock (default `1234`, customisable per child) prevents children from accidentally editing boards or signing out.
   - Errorless phonics design avoids harsh buzzers or red failure states that could trigger sensory distress.
+- **Neural TTS Crackle Fix & Waveform Verification (`iter4-clean-wav-pcm`):**
+  - Diagnosed the trailing ~160–200 ms "out-of-tune radio" static burst to `gemini-3.8-flash-tts` returning a RIFF/WAVE container with an appended 7.7 KB `C2PA` metadata chunk that was previously double-wrapped as PCM.
+  - Verified live on `https://kindvoice-aac.vercel.app/api/tts`: `X-TTS-Stripped-Chunks: C2PA`, `hasC2pa: false`, `hasNestedRiff: false`, `clippingFree: true` (`maxDb <= -2.5 dB`), `tailStaticFree: true` (`tail100msRms` dropped from `~20,280` to `37–142`), `sensorySafetyScore: 5/5`, and repeat calls return `X-TTS-Cache: HIT` via Next.js `after()`.
