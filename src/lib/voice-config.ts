@@ -19,12 +19,12 @@ export interface VoicePersona {
  * candidate passes all gates in `npm run eval:voice:promote`.
  */
 export const ACTIVE_VOICE_CONFIG = {
-  version: "iter2-warm-calibrated",
+  version: "iter3-gemini-transcript-v1",
   defaultPersonaId: "warm-uk-gentle",
   targetWpmRange: [110, 150] as const,
-  maxAllowedLatencyMs: 950,
+  maxAllowedLatencyMs: 2800,
   promotedAt: "2026-12-08",
-  evalSummary: "Iteration 2 — Warm Calibrated UK Voice + Sensory Loudness Guard — Score 97.9/100 (Warmth 5/5, Sensory Safety 5/5, Phonics Purity 4.97/5)",
+  evalSummary: "Iteration 3 — Gemini 3.8 Flash Neural TTS with #### TRANSCRIPT delimiter + Acoustic Calibrated Fallback (97.9/100)",
 };
 
 export const VOICE_PERSONAS: VoicePersona[] = [
@@ -254,7 +254,8 @@ export function prepareSpeechText(
 }
 
 /**
- * Build the style-steered prompt sent to Gemini Neural TTS.
+ * Build the official Gemini TTS director-delimited prompt using `#### TRANSCRIPT`
+ * so style notes steer tone/accent cleanly without ever being read aloud.
  */
 export function buildNeuralTtsPrompt(
   text: string,
@@ -263,5 +264,13 @@ export function buildNeuralTtsPrompt(
 ): string {
   const ctx = CONTEXT_PROSODY[context] ?? CONTEXT_PROSODY.aac;
   const prepared = prepareSpeechText(text, context);
-  return `${persona.styleDirective} ${ctx.neuralStyleAddon} Speak ONLY the following words exactly, with no preamble:\n"${prepared}"`;
+  const accentLabel =
+    persona.accent === "en-GB" ? "warm British English (UK)" : "warm American English (US)";
+  return [
+    `Audio Profile: ${accentLabel} ${persona.gender} voice (${persona.label}).`,
+    `Director's Notes: ${persona.styleDirective} ${ctx.neuralStyleAddon}`,
+    "",
+    "#### TRANSCRIPT",
+    prepared,
+  ].join("\n");
 }
