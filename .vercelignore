@@ -1,0 +1,6 @@
+demo
+evals/voice/.cache-audio
+.git
+.env.local
+node_modules
+.next
