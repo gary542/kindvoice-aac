@@ -92,11 +92,11 @@ async function synthesizeCandidateClip(
 
   if (candidate.engine === "gemini-tts") {
     const apiKey = process.env.GEMINI_API_KEY!;
-    const ai = new GoogleGenAI({ apiKey });
+    const ai = new GoogleGenAI({ apiKey, apiVersion: "v1beta" });
     const persona = getPersonaById(candidate.personaId);
     const prompt = buildNeuralTtsPrompt(item.text, persona, item.context);
     const res = await ai.models.generateContent({
-      model: process.env.GEMINI_TTS_MODEL || "gemini-3.8-flash-tts",
+      model: process.env.GEMINI_TTS_MODEL || "gemini-2.5-flash-preview-tts",
       contents: prompt,
       config: {
         responseModalities: [Modality.AUDIO],

@@ -153,34 +153,55 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  // 2. Synthesize warm UK/US neural voice via Gemini 3.8 Flash TTS
+  // 2. Synthesize warm UK/US neural voice via Gemini TTS (v1beta required for speechConfig)
   try {
-    const ai = new GoogleGenAI({ apiKey });
-    const model = process.env.GEMINI_TTS_MODEL || "gemini-3.8-flash-tts";
+    const ai = new GoogleGenAI({ apiKey, apiVersion: "v1beta" });
+    const candidateModels = Array.from(
+      new Set([
+        process.env.GEMINI_TTS_MODEL || "gemini-3.8-flash-tts",
+        "gemini-2.5-flash-preview-tts",
+      ])
+    );
     const prompt = buildNeuralTtsPrompt(text, persona, context as SpeechContext);
 
-    const response = await ai.models.generateContent({
-      model,
-      contents: prompt,
-      config: {
-        responseModalities: [Modality.AUDIO],
-        speechConfig: {
-          voiceConfig: {
-            prebuiltVoiceConfig: {
-              voiceName: persona.geminiVoiceName,
+    let base64Audio: string | undefined;
+    let usedModel = candidateModels[0];
+    let lastErr: unknown = null;
+
+    for (const model of candidateModels) {
+      try {
+        const response = await ai.models.generateContent({
+          model,
+          contents: prompt,
+          config: {
+            responseModalities: [Modality.AUDIO],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: {
+                  voiceName: persona.geminiVoiceName,
+                },
+              },
             },
           },
-        },
-      },
-    });
-
-    const part = response.candidates?.[0]?.content?.parts?.[0];
-    const base64Audio =
-      part && "inlineData" in part ? part.inlineData?.data : undefined;
+        });
+        const part = response.candidates?.[0]?.content?.parts?.[0];
+        const data =
+          part && "inlineData" in part ? part.inlineData?.data : undefined;
+        if (data) {
+          base64Audio = data;
+          usedModel = model;
+          break;
+        }
+      } catch (err) {
+        lastErr = err;
+      }
+    }
 
     if (!base64Audio) {
+      const msg =
+        lastErr instanceof Error ? lastErr.message : "Empty audio response";
       return NextResponse.json(
-        { fallback: true, reason: "empty_audio" },
+        { fallback: true, reason: "provider_error", message: msg },
         { status: 503 }
       );
     }
@@ -205,6 +226,7 @@ export async function POST(request: NextRequest) {
         "Content-Type": "audio/wav",
         "Cache-Control": "private, max-age=31536000, immutable",
         "X-TTS-Cache": "MISS",
+        "X-TTS-Model": usedModel,
         "X-TTS-Persona": persona.id,
       },
     });
