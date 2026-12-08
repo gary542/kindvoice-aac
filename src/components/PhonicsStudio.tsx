@@ -82,6 +82,9 @@ export function PhonicsStudio({
   const speechOpts = {
     locale: child.voiceLocale,
     voiceName: child.voiceName,
+    voiceEngine: child.voiceEngine,
+    voicePersona: child.voicePersona,
+    context: "phonics" as const,
     rate: Math.max(0.75, child.voiceRate - 0.08),
     pitch: child.voicePitch,
   };

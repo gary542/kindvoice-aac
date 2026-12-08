@@ -117,6 +117,9 @@ export function CalmPainToolkit({ child, onLogEvent }: CalmPainToolkitProps) {
   const speechOpts = {
     locale: child.voiceLocale,
     voiceName: child.voiceName,
+    voiceEngine: child.voiceEngine,
+    voicePersona: child.voicePersona,
+    context: "calm" as const,
     rate: Math.max(0.75, child.voiceRate - 0.05),
     pitch: child.voicePitch,
   };

@@ -20,7 +20,13 @@ export function LandingPreviewStrip() {
   const [words, setWords] = useState<string[]>(["I", "want", "a quiet break"]);
 
   function tapTile(tile: (typeof DEMO_TILES)[number]) {
-    speakText(tile.spoken, { locale: "en-GB", rate: 0.92 });
+    speakText(tile.spoken, {
+      locale: "en-GB",
+      voiceEngine: "auto",
+      voicePersona: "warm-uk-gentle",
+      context: "aac",
+      rate: 0.9,
+    });
     setWords((prev) => [...prev.slice(-5), tile.spoken]);
   }
 
@@ -56,7 +62,15 @@ export function LandingPreviewStrip() {
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
-            onClick={() => speakText(words.join(" "), { locale: "en-GB", rate: 0.92 })}
+            onClick={() =>
+              speakText(words.join(" "), {
+                locale: "en-GB",
+                voiceEngine: "auto",
+                voicePersona: "warm-uk-gentle",
+                context: "aac",
+                rate: 0.9,
+              })
+            }
             disabled={words.length === 0}
             className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--kv-brand)] hover:bg-[var(--kv-brand-dark)] disabled:opacity-40 text-white px-3.5 py-2 text-sm font-semibold cursor-pointer"
           >

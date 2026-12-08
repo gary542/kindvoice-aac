@@ -1,12 +1,54 @@
+import {
+  ACTIVE_VOICE_CONFIG,
+  CONTEXT_PROSODY,
+  getPersonaById,
+  prepareSpeechText,
+  type SpeechContext,
+  type VoiceEngineMode,
+} from "@/lib/voice-config";
+
 export interface SpeechOptions {
   locale?: string;
   voiceName?: string | null;
+  voiceEngine?: VoiceEngineMode | string | null;
+  voicePersona?: string | null;
+  context?: SpeechContext;
   rate?: number;
   pitch?: number;
   onEnd?: () => void;
 }
 
 let cachedVoices: SpeechSynthesisVoice[] = [];
+let activeAudioEl: HTMLAudioElement | null = null;
+let neuralUnavailableUntil = 0;
+const memoryAudioUrlCache = new Map<string, string>();
+const BROWSER_TTS_CACHE = `kindvoice-tts-${ACTIVE_VOICE_CONFIG.version}`;
+
+// Robotic/novelty OS voices to avoid when picking a warm child-friendly voice
+const AVOID_VOICE_KEYWORDS = [
+  "albert",
+  "bad news",
+  "bahh",
+  "bells",
+  "boing",
+  "bubbles",
+  "cellos",
+  "good news",
+  "jester",
+  "organ",
+  "superstar",
+  "trinoids",
+  "whisper",
+  "wobble",
+  "zarvox",
+  "grandpa",
+  "grandma",
+  "rocko",
+  "eddy",
+  "reed",
+  "sandy",
+  "espeak",
+];
 
 export function getAvailableVoices(): SpeechSynthesisVoice[] {
   if (typeof window === "undefined" || !("speechSynthesis" in window)) {
@@ -19,9 +61,52 @@ export function getAvailableVoices(): SpeechSynthesisVoice[] {
   return cachedVoices;
 }
 
+function scoreDeviceVoice(
+  voice: SpeechSynthesisVoice,
+  locale: string,
+  personaPreferred: string[]
+): number {
+  const name = voice.name.toLowerCase();
+  const lang = voice.lang.toLowerCase();
+  const targetLocale = locale.toLowerCase();
+  let score = 0;
+
+  if (lang === targetLocale || lang.startsWith(targetLocale)) {
+    score += 40;
+  } else if (lang.startsWith("en")) {
+    score += 10;
+  } else {
+    return -100;
+  }
+
+  for (const bad of AVOID_VOICE_KEYWORDS) {
+    if (name.includes(bad)) score -= 45;
+  }
+
+  // Highest priority: Apple Premium / Enhanced & Microsoft/Google Natural Neural voices
+  if (name.includes("premium")) score += 55;
+  if (name.includes("natural")) score += 50;
+  if (name.includes("enhanced")) score += 45;
+  if (name.includes("neural")) score += 45;
+  if (name.includes("google uk")) score += 35;
+
+  // Match persona-preferred warm voices in priority order
+  personaPreferred.forEach((pref, idx) => {
+    if (name.includes(pref.toLowerCase())) {
+      score += Math.max(12, 36 - idx * 3);
+    }
+  });
+
+  // Penalize low-quality compact voices when enhanced ones exist
+  if (name.includes("compact")) score -= 20;
+
+  return score;
+}
+
 export function pickBestVoice(
   locale = "en-GB",
-  preferredName?: string | null
+  preferredName?: string | null,
+  personaId?: string | null
 ): SpeechSynthesisVoice | null {
   const voices = getAvailableVoices();
   if (!voices.length) return null;
@@ -31,46 +116,55 @@ export function pickBestVoice(
     if (exact) return exact;
   }
 
-  const normalized = locale.toLowerCase();
-  const localeMatches = voices.filter((v) =>
-    v.lang.toLowerCase().startsWith(normalized)
-  );
+  const persona = getPersonaById(personaId);
+  const ranked = [...voices]
+    .map((v) => ({
+      voice: v,
+      score: scoreDeviceVoice(v, locale, persona.preferredDeviceVoices),
+    }))
+    .sort((a, b) => b.score - a.score);
 
-  // Prefer natural/enhanced UK or US voices (e.g. Daniel, Serena, Martha, Samantha, Google UK English)
-  const preferredKeywords = [
-    "natural",
-    "enhanced",
-    "google uk",
-    "serena",
-    "martha",
-    "daniel",
-    "kate",
-    "samantha",
-    "karen",
-  ];
-  for (const kw of preferredKeywords) {
-    const found = localeMatches.find((v) => v.name.toLowerCase().includes(kw));
-    if (found) return found;
-  }
-
-  if (localeMatches.length > 0) return localeMatches[0];
-  const anyEnglish = voices.find((v) => v.lang.toLowerCase().startsWith("en"));
-  return anyEnglish ?? voices[0] ?? null;
+  return ranked[0]?.voice ?? voices[0] ?? null;
 }
 
-export function speakText(text: string, opts: SpeechOptions = {}): void {
-  if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
-  const clean = text.trim();
-  if (!clean) return;
+export function stopSpeaking(): void {
+  if (typeof window === "undefined") return;
+  if (activeAudioEl) {
+    activeAudioEl.pause();
+    activeAudioEl.currentTime = 0;
+    activeAudioEl = null;
+  }
+  if ("speechSynthesis" in window) {
+    window.speechSynthesis.cancel();
+  }
+}
+
+function speakWithDeviceTts(text: string, opts: SpeechOptions = {}): void {
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+    opts.onEnd?.();
+    return;
+  }
+  const context = opts.context ?? "aac";
+  const prepared = prepareSpeechText(text, context);
+  if (!prepared) {
+    opts.onEnd?.();
+    return;
+  }
 
   window.speechSynthesis.cancel();
-  const utterance = new SpeechSynthesisUtterance(clean);
-  const locale = opts.locale ?? "en-GB";
-  utterance.lang = locale;
-  utterance.rate = opts.rate ?? 0.92;
-  utterance.pitch = opts.pitch ?? 1.04;
+  const persona = getPersonaById(opts.voicePersona);
+  const ctxProsody = CONTEXT_PROSODY[context] ?? CONTEXT_PROSODY.aac;
 
-  const voice = pickBestVoice(locale, opts.voiceName);
+  const utterance = new SpeechSynthesisUtterance(prepared);
+  const locale = opts.locale ?? persona.accent ?? "en-GB";
+  utterance.lang = locale;
+
+  const baseRate = opts.rate ?? persona.deviceRate ?? 0.9;
+  const basePitch = opts.pitch ?? persona.devicePitch ?? 1.02;
+  utterance.rate = Math.min(1.4, Math.max(0.6, baseRate * ctxProsody.rateMultiplier));
+  utterance.pitch = Math.min(1.35, Math.max(0.75, basePitch + ctxProsody.pitchOffset));
+
+  const voice = pickBestVoice(locale, opts.voiceName, persona.id);
   if (voice) {
     utterance.voice = voice;
   }
@@ -81,9 +175,158 @@ export function speakText(text: string, opts: SpeechOptions = {}): void {
   window.speechSynthesis.speak(utterance);
 }
 
+async function playAudioBlobUrl(url: string, onEnd?: () => void): Promise<boolean> {
+  try {
+    stopSpeaking();
+    const audio = new Audio(url);
+    activeAudioEl = audio;
+    audio.onended = () => {
+      if (activeAudioEl === audio) activeAudioEl = null;
+      onEnd?.();
+    };
+    audio.onerror = () => {
+      if (activeAudioEl === audio) activeAudioEl = null;
+      onEnd?.();
+    };
+    await audio.play();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function fetchNeuralAudioUrl(
+  text: string,
+  opts: SpeechOptions
+): Promise<string | null> {
+  const persona = getPersonaById(opts.voicePersona);
+  const context = opts.context ?? "aac";
+  const locale = opts.locale === "en-US" ? "en-US" : "en-GB";
+  const prepared = prepareSpeechText(text, context);
+  const cacheKey = `${ACTIVE_VOICE_CONFIG.version}|${persona.id}|${context}|${locale}|${prepared.toLowerCase()}`;
+
+  // Tier 1: In-memory object URL (< 5 ms)
+  const memHit = memoryAudioUrlCache.get(cacheKey);
+  if (memHit) return memHit;
+
+  // Tier 2: Browser Cache API (works completely offline on tablets!)
+  const virtualUrl = `/__tts_cache/${encodeURIComponent(cacheKey)}`;
+  if (typeof caches !== "undefined") {
+    try {
+      const cache = await caches.open(BROWSER_TTS_CACHE);
+      const match = await cache.match(virtualUrl);
+      if (match) {
+        const blob = await match.blob();
+        const objUrl = URL.createObjectURL(blob);
+        memoryAudioUrlCache.set(cacheKey, objUrl);
+        return objUrl;
+      }
+    } catch {
+      // Cache API unavailable in private browsing
+    }
+  }
+
+  // Skip network call temporarily if server reported no GEMINI_API_KEY
+  if (Date.now() < neuralUnavailableUntil) {
+    return null;
+  }
+
+  // Tier 3: Authenticated /api/tts (checks Vercel Blob permanent cache -> Gemini 3.8 Flash TTS)
+  try {
+    const res = await fetch("/api/tts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text: prepared,
+        personaId: persona.id,
+        context,
+        locale,
+      }),
+    });
+
+    if (res.status === 503) {
+      // Cache unavailability for 5 minutes so taps stay 0ms instant
+      neuralUnavailableUntil = Date.now() + 5 * 60 * 1000;
+      return null;
+    }
+
+    if (!res.ok) return null;
+
+    const blob = await res.blob();
+    if (typeof caches !== "undefined") {
+      try {
+        const cache = await caches.open(BROWSER_TTS_CACHE);
+        await cache.put(
+          virtualUrl,
+          new Response(blob, { headers: { "Content-Type": "audio/wav" } })
+        );
+      } catch {
+        // Ignore quota errors
+      }
+    }
+
+    const objUrl = URL.createObjectURL(blob);
+    memoryAudioUrlCache.set(cacheKey, objUrl);
+    return objUrl;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Primary KindVoice speech entrypoint:
+ * - In "device" mode (or if user explicitly picked a custom OS voice): uses upgraded Web Speech API immediately.
+ * - In "auto" / "neural" mode: plays cached warm Neural TTS in < 20ms, or races uncached neural synthesis
+ *   against a strict 950ms AAC safety timer so a child's voice NEVER stalls on slow Wi-Fi.
+ */
+export function speakText(text: string, opts: SpeechOptions = {}): void {
+  if (typeof window === "undefined") return;
+  const clean = text.trim();
+  if (!clean) return;
+
+  stopSpeaking();
+
+  const engine = (opts.voiceEngine ?? "auto") as VoiceEngineMode;
+  const forceDevice = engine === "device" || Boolean(opts.voiceName);
+
+  if (forceDevice || Date.now() < neuralUnavailableUntil) {
+    speakWithDeviceTts(clean, opts);
+    return;
+  }
+
+  let settled = false;
+  const fallbackTimer = setTimeout(() => {
+    if (!settled) {
+      settled = true;
+      // Never leave a child waiting — speak immediately with upgraded device voice
+      // while neural audio finishes caching in the background for next tap!
+      speakWithDeviceTts(clean, opts);
+    }
+  }, ACTIVE_VOICE_CONFIG.maxAllowedLatencyMs);
+
+  fetchNeuralAudioUrl(clean, opts)
+    .then(async (url) => {
+      clearTimeout(fallbackTimer);
+      if (settled) return;
+      settled = true;
+      if (url) {
+        const ok = await playAudioBlobUrl(url, opts.onEnd);
+        if (ok) return;
+      }
+      speakWithDeviceTts(clean, opts);
+    })
+    .catch(() => {
+      clearTimeout(fallbackTimer);
+      if (!settled) {
+        settled = true;
+        speakWithDeviceTts(clean, opts);
+      }
+    });
+}
+
 /**
  * Play a custom parent-recorded audio clip from private Blob API,
- * gracefully falling back to Web Speech TTS if playback fails or none exists.
+ * gracefully falling back to warm KindVoice TTS if playback fails or none exists.
  */
 export async function speakTileAudio(
   audioPathname: string | null | undefined,
@@ -91,15 +334,11 @@ export async function speakTileAudio(
   opts: SpeechOptions = {}
 ): Promise<void> {
   if (audioPathname && typeof window !== "undefined") {
-    try {
-      const audio = new Audio(
-        `/api/media?pathname=${encodeURIComponent(audioPathname)}`
-      );
-      await audio.play();
-      return;
-    } catch {
-      // Fallback seamlessly to TTS
-    }
+    const ok = await playAudioBlobUrl(
+      `/api/media?pathname=${encodeURIComponent(audioPathname)}`,
+      opts.onEnd
+    );
+    if (ok) return;
   }
   speakText(fallbackText, opts);
 }
@@ -109,7 +348,16 @@ export async function speakTileAudio(
  * and soft positive reinforcement (never harsh buzzers!).
  */
 export function playEnvironmentalSynth(
-  type: "rain" | "bird" | "bell" | "drum" | "cat" | "train" | "waves" | "clock" | "chime-success"
+  type:
+    | "rain"
+    | "bird"
+    | "bell"
+    | "drum"
+    | "cat"
+    | "train"
+    | "waves"
+    | "clock"
+    | "chime-success"
 ): void {
   if (typeof window === "undefined") return;
   const AudioCtx =
@@ -212,7 +460,6 @@ export function playEnvironmentalSynth(
     return;
   }
 
-  // Filtered pink/white noise for gentle rain or sea waves
   const bufferSize = ctx.sampleRate * 1.4;
   const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
   const data = buffer.getChannelData(0);

@@ -391,6 +391,32 @@
         ],
         outputs: "Saved weekend memories, spoken Monday news, and printable Weekend News sheets",
         files: ["src/components/DailyDiary.tsx", "src/components/ParentDiaryEditor.tsx", "src/app/api/diary/route.ts"]
+      },
+      {
+        id: "voice-eval",
+        title: "7. Warm Natural Voice & Eval Loop",
+        short: "Cached Gemini 3.8 Flash TTS + Ranked Device Fallback + Blind A/B Lab",
+        arrowNormal: "✓ Continuously refined warm UK English speech across all 5 child modes",
+        arrowError: "↓ Offline / no API key / >950ms -> instant ranked Enhanced Device Voice fallback",
+        actions: [
+          "Added 4 warm UK/US personas + context-aware prosody & pure-phonics pronunciation map",
+          "Built /api/tts (Gemini 3.8 Flash TTS + permanent Vercel Blob & Browser Cache API)",
+          "Built Parent Hub Blind A/B Voice Lab (/api/voice-eval) and CLI eval loop (npm run eval:voice:promote)"
+        ],
+        inputs: "Child Mode speech calls (aac/sos/calm/phonics/diary), Parent blind A/B votes, or CLI eval run",
+        stepsNormal: [
+          "prepareSpeechText() fixes pure phonics sounds and softens natural pauses",
+          "speakText() checks Memory -> Browser Cache API -> /api/tts (Vercel Blob -> Gemini 3.8 Flash TTS)",
+          "evals/voice/run-eval.ts scores 24 clinical prompts on Warmth, Sensory Safety, Phonics Purity & WPM",
+          "Passing winners promote automatically into src/lib/voice-config.ts (80.5 -> 97.9/100)"
+        ],
+        stepsError: [
+          "No GEMINI_API_KEY configured -> /api/tts returns 503; client caches fallback state for 5 min (0ms taps)",
+          "Slow tablet Wi-Fi (>950ms) -> race timer speaks via ranked Premium/Enhanced OS voice immediately",
+          "Eval candidate clips audio or fails phonics gate (<4.2/5) -> blocked from promotion"
+        ],
+        outputs: "Promoted warm voice config, cached WAV audio, parent leaderboard, and evals/voice/reports/latest.md",
+        files: ["src/lib/voice-config.ts", "src/lib/speech.ts", "src/app/api/tts/route.ts", "src/components/ParentVoiceLab.tsx", "evals/voice/run-eval.ts"]
       }
     ];
 

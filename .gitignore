@@ -7,3 +7,5 @@ node_modules
 *.tsbuildinfo
 next-env.d.ts
 .DS_Store
+evals/voice/.cache-audio
+demo/

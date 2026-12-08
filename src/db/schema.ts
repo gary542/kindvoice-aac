@@ -110,6 +110,8 @@ export const childProfile = pgTable(
     parentPin: text("parent_pin").default("1234").notNull(),
     voiceLocale: text("voice_locale").default("en-GB").notNull(),
     voiceName: text("voice_name"),
+    voiceEngine: text("voice_engine").default("auto").notNull(),
+    voicePersona: text("voice_persona").default("warm-uk-gentle").notNull(),
     voiceRate: real("voice_rate").default(0.92).notNull(),
     voicePitch: real("voice_pitch").default(1.04).notNull(),
     gridCols: integer("grid_cols").default(4).notNull(),
@@ -243,9 +245,30 @@ export const diaryEntry = pgTable(
   (t) => [index("diary_entry_child_date_idx").on(t.childId, t.entryDate)]
 );
 
+export const voiceEvalRating = pgTable(
+  "voice_eval_rating",
+  {
+    id: text("id").primaryKey(),
+    parentUserId: text("parent_user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    childId: text("child_id").references(() => childProfile.id, {
+      onDelete: "set null",
+    }),
+    promptKey: text("prompt_key").notNull(),
+    candidateA: text("candidate_a").notNull(),
+    candidateB: text("candidate_b").notNull(),
+    winner: text("winner").notNull(),
+    warmthNote: text("warmth_note").default("").notNull(),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (t) => [index("voice_eval_rating_parent_idx").on(t.parentUserId)]
+);
+
 export type ChildProfileRow = typeof childProfile.$inferSelect;
 export type AacTileRow = typeof aacTile.$inferSelect;
 export type VisualScheduleRow = typeof visualSchedule.$inferSelect;
 export type PhonicsProgressRow = typeof phonicsProgress.$inferSelect;
 export type CommunicationLogRow = typeof communicationLog.$inferSelect;
 export type DiaryEntryRow = typeof diaryEntry.$inferSelect;
+export type VoiceEvalRatingRow = typeof voiceEvalRating.$inferSelect;

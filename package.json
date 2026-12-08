@@ -9,9 +9,12 @@
     "lint": "next lint",
     "db:push": "dotenv -e .env.local -- drizzle-kit push",
     "db:generate": "dotenv -e .env.local -- drizzle-kit generate",
-    "db:studio": "dotenv -e .env.local -- drizzle-kit studio"
+    "db:studio": "dotenv -e .env.local -- drizzle-kit studio",
+    "eval:voice": "dotenv -e .env.local -- tsx evals/voice/run-eval.ts",
+    "eval:voice:promote": "dotenv -e .env.local -- tsx evals/voice/run-eval.ts --promote"
   },
   "dependencies": {
+    "@google/genai": "^3.8.0",
     "@neondatabase/serverless": "^1.2.2",
     "@vercel/blob": "^2.9.0",
     "@vercel/config": "^0.15.2",

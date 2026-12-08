@@ -56,6 +56,9 @@ export function RoutineBoard({
   const speechOpts = {
     locale: child.voiceLocale,
     voiceName: child.voiceName,
+    voiceEngine: child.voiceEngine,
+    voicePersona: child.voicePersona,
+    context: "calm" as const,
     rate: child.voiceRate,
     pitch: child.voicePitch,
   };

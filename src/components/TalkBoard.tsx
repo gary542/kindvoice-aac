@@ -80,10 +80,20 @@ export function TalkBoard({ child, tiles, onLogEvent }: TalkBoardProps) {
     () => ({
       locale: child.voiceLocale,
       voiceName: child.voiceName,
+      voiceEngine: child.voiceEngine,
+      voicePersona: child.voicePersona,
+      context: "aac" as const,
       rate: child.voiceRate,
       pitch: child.voicePitch,
     }),
-    [child.voiceLocale, child.voiceName, child.voiceRate, child.voicePitch]
+    [
+      child.voiceLocale,
+      child.voiceName,
+      child.voiceEngine,
+      child.voicePersona,
+      child.voiceRate,
+      child.voicePitch,
+    ]
   );
 
   // Switch / Auto-Scanning Mode (for motor challenges — press Space or Enter to select highlighted tile)

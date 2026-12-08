@@ -1,0 +1,57 @@
+[
+  {
+    "id": "iter0-baseline",
+    "iteration": 0,
+    "label": "Iteration 0 — Raw Baseline (Unshaped UK TTS)",
+    "engine": "local-say",
+    "voice": "Daniel",
+    "rateWpm": 195,
+    "useProsodyPrep": false,
+    "warmthFilter": false,
+    "mapsToPersonaId": "warm-uk-friendly"
+  },
+  {
+    "id": "iter1-prosody-phonics",
+    "iteration": 1,
+    "label": "Iteration 1 — Pure-Phonics Map + Autism-Calm Pacing",
+    "engine": "local-say",
+    "voice": "Shelley (English (UK))",
+    "rateWpm": 148,
+    "useProsodyPrep": true,
+    "warmthFilter": false,
+    "mapsToPersonaId": "warm-uk-gentle"
+  },
+  {
+    "id": "iter2-warm-calibrated",
+    "iteration": 2,
+    "label": "Iteration 2 — Warm Calibrated UK Voice + Sensory Loudness Guard",
+    "engine": "local-say",
+    "voice": "Shelley (English (UK))",
+    "rateWpm": 140,
+    "useProsodyPrep": true,
+    "warmthFilter": true,
+    "mapsToPersonaId": "warm-uk-gentle"
+  },
+  {
+    "id": "iter3-gemini-sulafat",
+    "iteration": 3,
+    "label": "Iteration 3 — Gemini 3.8 Flash Neural TTS (Warm & Gentle UK — Sulafat)",
+    "engine": "gemini-tts",
+    "personaId": "warm-uk-gentle",
+    "useProsodyPrep": true,
+    "warmthFilter": false,
+    "mapsToPersonaId": "warm-uk-gentle",
+    "requiresEnv": "GEMINI_API_KEY"
+  },
+  {
+    "id": "iter3-gemini-kore",
+    "iteration": 3,
+    "label": "Iteration 3 — Gemini 3.8 Flash Neural TTS (Bright Storyteller UK — Kore)",
+    "engine": "gemini-tts",
+    "personaId": "warm-uk-storyteller",
+    "useProsodyPrep": true,
+    "warmthFilter": false,
+    "mapsToPersonaId": "warm-uk-storyteller",
+    "requiresEnv": "GEMINI_API_KEY"
+  }
+]

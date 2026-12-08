@@ -20,6 +20,7 @@ import {
   Grid,
   CalendarClock,
   BookHeart,
+  Sparkles,
 } from "lucide-react";
 import type {
   AacTileRow,
@@ -31,6 +32,8 @@ import type {
   VisualScheduleRow,
 } from "@/db/schema";
 import { ParentDiaryEditor } from "@/components/ParentDiaryEditor";
+import { ParentVoiceLab } from "@/components/ParentVoiceLab";
+import { VOICE_PERSONAS } from "@/lib/voice-config";
 import {
   BOARD_METADATA,
   FITZGERALD_STYLES,
@@ -58,6 +61,7 @@ interface ParentHubProps {
 
 export type ParentTab =
   | "settings"
+  | "voicelab"
   | "boards"
   | "diary"
   | "routine"
@@ -92,6 +96,8 @@ export function ParentHub({
     parentPin: activeChild.parentPin,
     voiceLocale: activeChild.voiceLocale as "en-GB" | "en-US",
     voiceName: activeChild.voiceName ?? "",
+    voiceEngine: (activeChild.voiceEngine as "auto" | "neural" | "device") || "auto",
+    voicePersona: activeChild.voicePersona || "warm-uk-gentle",
     voiceRate: activeChild.voiceRate,
     voicePitch: activeChild.voicePitch,
     gridCols: activeChild.gridCols,
@@ -148,6 +154,8 @@ export function ParentHub({
       parentPin: activeChild.parentPin,
       voiceLocale: activeChild.voiceLocale as "en-GB" | "en-US",
       voiceName: activeChild.voiceName ?? "",
+      voiceEngine: (activeChild.voiceEngine as "auto" | "neural" | "device") || "auto",
+      voicePersona: activeChild.voicePersona || "warm-uk-gentle",
       voiceRate: activeChild.voiceRate,
       voicePitch: activeChild.voicePitch,
       gridCols: activeChild.gridCols,
@@ -455,9 +463,10 @@ export function ParentHub({
       )}
 
       {/* ── Sub-Navigation ── */}
-      <div className="no-print grid grid-cols-2 sm:grid-cols-6 gap-2">
+      <div className="no-print grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
         {[
           { id: "settings" as const, label: "Sensory & Voice", icon: Sliders },
+          { id: "voicelab" as const, label: "Voice Lab (A/B)", icon: Sparkles },
           { id: "boards" as const, label: "Customise Tiles", icon: Grid },
           { id: "diary" as const, label: "Daily Diary", icon: BookHeart },
           { id: "routine" as const, label: "First–Then & Routine", icon: CalendarClock },
@@ -651,6 +660,9 @@ export function ParentHub({
                       {
                         locale: form.voiceLocale,
                         voiceName: form.voiceName || null,
+                        voiceEngine: form.voiceEngine,
+                        voicePersona: form.voicePersona,
+                        context: "diary",
                         rate: form.voiceRate,
                         pitch: form.voicePitch,
                       }
@@ -664,6 +676,41 @@ export function ParentHub({
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <label className="flex flex-col gap-1 text-sm font-semibold">
+                  Voice Engine Mode
+                  <select
+                    value={form.voiceEngine}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        voiceEngine: e.target.value as "auto" | "neural" | "device",
+                      })
+                    }
+                    className="rounded-xl border-2 border-[var(--kv-border)] bg-[var(--kv-bg)] px-3 py-2 text-sm"
+                  >
+                    <option value="auto">Warm Natural Voice (Auto + Offline Fallback)</option>
+                    <option value="neural">Prefer Cloud Neural Voice (Cached)</option>
+                    <option value="device">Device Voice Only (100% Offline)</option>
+                  </select>
+                </label>
+
+                <label className="flex flex-col gap-1 text-sm font-semibold">
+                  Warm Voice Persona
+                  <select
+                    value={form.voicePersona}
+                    onChange={(e) =>
+                      setForm({ ...form, voicePersona: e.target.value })
+                    }
+                    className="rounded-xl border-2 border-[var(--kv-border)] bg-[var(--kv-bg)] px-3 py-2 text-sm"
+                  >
+                    {VOICE_PERSONAS.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
                 <label className="flex flex-col gap-1 text-sm font-semibold">
                   Default Accent & Phonics
                   <select
@@ -682,7 +729,7 @@ export function ParentHub({
                 </label>
 
                 <label className="flex flex-col gap-1 text-sm font-semibold">
-                  Device Voice
+                  Device Voice Override (Optional)
                   <select
                     value={form.voiceName}
                     onChange={(e) =>
@@ -690,7 +737,7 @@ export function ParentHub({
                     }
                     className="rounded-xl border-2 border-[var(--kv-border)] bg-[var(--kv-bg)] px-3 py-2 text-sm"
                   >
-                    <option value="">Auto-pick clearest {form.voiceLocale} voice</option>
+                    <option value="">Auto-pick warmest {form.voiceLocale} voice</option>
                     {englishVoices.map((v) => (
                       <option key={v.name} value={v.name}>
                         {v.name} ({v.lang})
@@ -785,6 +832,28 @@ export function ParentHub({
             </button>
           </form>
         </div>
+      )}
+
+      {/* ── TAB 1B: BLIND A/B VOICE EVALUATION LAB ── */}
+      {tab === "voicelab" && (
+        <ParentVoiceLab
+          activeChild={activeChild}
+          onPromotePersona={async (personaId) => {
+            const res = await fetch(`/api/children/${activeChild.id}`, {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                voicePersona: personaId,
+                voiceName: null,
+              }),
+            });
+            if (res.ok) {
+              await onRefresh(activeChild.id);
+              flashStatus(`Promoted new warm voice for ${activeChild.name}!`);
+            }
+          }}
+          onFlashStatus={flashStatus}
+        />
       )}
 
       {/* ── TAB 2: CUSTOMISE AAC BOARDS (Private Photo Upload + Voice Clip Recorder!) ── */}

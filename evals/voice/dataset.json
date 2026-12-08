@@ -1,0 +1,30 @@
+[
+  { "key": "aac-01", "context": "aac", "text": "I want more water please.", "targetWpmMin": 95, "targetWpmMax": 160 },
+  { "key": "aac-02", "context": "aac", "text": "I need a quiet break please.", "targetWpmMin": 95, "targetWpmMax": 160 },
+  { "key": "aac-03", "context": "aac", "text": "I don't want this.", "targetWpmMin": 90, "targetWpmMax": 160 },
+  { "key": "aac-04", "context": "aac", "text": "All finished, thank you.", "targetWpmMin": 90, "targetWpmMax": 160 },
+  { "key": "aac-05", "context": "aac", "text": "Can I have a snack please?", "targetWpmMin": 95, "targetWpmMax": 160 },
+  { "key": "aac-06", "context": "aac", "text": "I want to play outside.", "targetWpmMin": 95, "targetWpmMax": 160 },
+
+  { "key": "sos-01", "context": "sos", "text": "I need help right now please.", "targetWpmMin": 95, "targetWpmMax": 155 },
+  { "key": "sos-02", "context": "sos", "text": "It is too loud. I need my ear defenders.", "targetWpmMin": 95, "targetWpmMax": 155 },
+  { "key": "sos-03", "context": "sos", "text": "My tummy hurts.", "targetWpmMin": 80, "targetWpmMax": 150 },
+  { "key": "sos-04", "context": "sos", "text": "My ears hurt a lot.", "targetWpmMin": 85, "targetWpmMax": 150 },
+  { "key": "sos-05", "context": "sos", "text": "Please stop and give me some calm space.", "targetWpmMin": 95, "targetWpmMax": 155 },
+
+  { "key": "calm-01", "context": "calm", "text": "Breathe in slowly... Breathe out gently.", "targetWpmMin": 80, "targetWpmMax": 145 },
+  { "key": "calm-02", "context": "calm", "text": "I am in the Yellow Zone. Things feel tricky or too loud.", "targetWpmMin": 90, "targetWpmMax": 150 },
+  { "key": "calm-03", "context": "calm", "text": "First: Phonics and Reading. Then: Tablet Time.", "targetWpmMin": 90, "targetWpmMax": 150 },
+  { "key": "calm-04", "context": "calm", "text": "Waiting is all finished! Well done.", "targetWpmMin": 90, "targetWpmMax": 150 },
+
+  { "key": "phonics-01", "context": "phonics", "text": "s", "isPurePhoneme": true, "targetWpmMin": 30, "targetWpmMax": 160 },
+  { "key": "phonics-02", "context": "phonics", "text": "a", "isPurePhoneme": true, "targetWpmMin": 30, "targetWpmMax": 160 },
+  { "key": "phonics-03", "context": "phonics", "text": "m", "isPurePhoneme": true, "targetWpmMin": 30, "targetWpmMax": 160 },
+  { "key": "phonics-04", "context": "phonics", "text": "sh", "isPurePhoneme": true, "targetWpmMin": 30, "targetWpmMax": 160 },
+  { "key": "phonics-05", "context": "phonics", "text": "c... a... t... cat! Well done!", "isPurePhoneme": false, "targetWpmMin": 75, "targetWpmMax": 150 },
+
+  { "key": "diary-01", "context": "diary", "text": "On Saturday we went to the park and went on the swings!", "targetWpmMin": 95, "targetWpmMax": 160 },
+  { "key": "diary-02", "context": "diary", "text": "I loved baking cupcakes with Grandma!", "targetWpmMin": 95, "targetWpmMax": 160 },
+  { "key": "diary-03", "context": "diary", "text": "Look at my photo! I felt happy!", "targetWpmMin": 95, "targetWpmMax": 160 },
+  { "key": "diary-04", "context": "diary", "text": "Hello! My name is Leo, and this is my KindVoice board.", "targetWpmMin": 95, "targetWpmMax": 160 }
+]

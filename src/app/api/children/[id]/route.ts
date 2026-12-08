@@ -12,6 +12,8 @@ const updateChildSchema = z.object({
   parentPin: z.string().regex(/^\d{4}$/, "PIN must be 4 digits").optional(),
   voiceLocale: z.enum(["en-GB", "en-US"]).optional(),
   voiceName: z.string().max(120).nullable().optional(),
+  voiceEngine: z.enum(["auto", "neural", "device"]).optional(),
+  voicePersona: z.string().max(60).optional(),
   voiceRate: z.number().min(0.5).max(1.5).optional(),
   voicePitch: z.number().min(0.6).max(1.5).optional(),
   gridCols: z.number().int().min(2).max(6).optional(),

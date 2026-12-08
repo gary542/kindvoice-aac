@@ -297,6 +297,9 @@ export function KindVoiceWorkspace({ initialData }: { initialData: WorkspaceData
                 speakText("I need help please.", {
                   locale: child.voiceLocale,
                   voiceName: child.voiceName,
+                  voiceEngine: child.voiceEngine,
+                  voicePersona: child.voicePersona,
+                  context: "sos",
                   rate: child.voiceRate,
                   pitch: child.voicePitch,
                 });
@@ -426,6 +429,9 @@ export function KindVoiceWorkspace({ initialData }: { initialData: WorkspaceData
                     speakText(card.spoken, {
                       locale: child.voiceLocale,
                       voiceName: child.voiceName,
+                      voiceEngine: child.voiceEngine,
+                      voicePersona: child.voicePersona,
+                      context: "sos",
                       rate: child.voiceRate,
                       pitch: child.voicePitch,
                     });

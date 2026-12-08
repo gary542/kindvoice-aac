@@ -111,6 +111,9 @@ export function DailyDiary({
   const speechOpts = {
     locale: child.voiceLocale,
     voiceName: child.voiceName,
+    voiceEngine: child.voiceEngine,
+    voicePersona: child.voicePersona,
+    context: "diary" as const,
     rate: child.voiceRate,
     pitch: child.voicePitch,
   };

@@ -9,11 +9,12 @@ It synthesises the strongest clinical features from leading communication tools 
 | Action | File / Module | Purpose |
 |---|---|---|
 | Provisioned | Vercel project `kindvoice-aac` + `neon` (`kindvoice-db`, `lhr1`, Free) + private Blob (`kindvoice-media`) | Zero-cost production hosting, relational persistence, and private encrypted family media storage |
-| Created | `src/db/schema.ts`, `src/db/index.ts`, `drizzle.config.ts` | PostgreSQL schema for Better Auth tables plus `child_profile`, `aac_tile`, `visual_schedule`, `phonics_progress`, `communication_log`, and `diary_entry` |
+| Created | `src/db/schema.ts`, `src/db/index.ts`, `drizzle.config.ts` | PostgreSQL schema for Better Auth tables plus `child_profile` (with `voice_engine` & `voice_persona`), `aac_tile`, `visual_schedule`, `phonics_progress`, `communication_log`, `diary_entry`, and `voice_eval_rating` |
 | Created | `src/lib/auth.ts`, `src/lib/auth-client.ts`, `src/proxy.ts`, `src/app/api/auth/[...all]/route.ts` | Self-hosted Better Auth (email/password + signed cookie cache) and Next.js 16 `proxy.ts` session gate |
 | Created | `src/lib/child-seed.ts`, `src/data/aac-defaults.ts`, `src/data/phonics-uk.ts` | Clinical seed datasets: 96 Fitzgerald Key AAC tiles across 8 boards, WordPower smart next-word predictions, First–Then & visual schedules, and UK Synthetic Phonics Phases 1–5 |
-| Created | `src/app/api/{workspace,children,tiles,schedules,phonics,logs,media,diary}/route.ts` | Authenticated, Zod-validated, parent-ownership-checked REST endpoints and private Vercel Blob streaming media proxy |
-| Created | `src/lib/speech.ts`, `src/components/AacSymbol.tsx` | UK/US Web Speech API voice engine, custom parent voice-clip playback, sensory-safe Web Audio synth (Phase 1 sounds + soft chimes), and 70+ AAC pictograms |
+| Created | `src/app/api/{workspace,children,tiles,schedules,phonics,logs,media,diary,tts,voice-eval}/route.ts` | Authenticated, Zod-validated, parent-ownership-checked REST endpoints, permanently cached Gemini Neural TTS route, Parent Blind A/B Voice Lab API, and private Vercel Blob streaming media proxy |
+| Created | `src/lib/voice-config.ts`, `src/components/ParentVoiceLab.tsx`, `evals/voice/{dataset.json,candidates.json,acoustic-metrics.ts,judge.ts,run-eval.ts}` | Warm UK/US voice personas, pure-phonics pronunciation & prosody preprocessor, Parent Hub Blind A/B Voice Lab, and automated multi-iteration Voice Eval Improvement Loop (`npm run eval:voice:promote`) |
+| Created | `src/lib/speech.ts`, `src/components/AacSymbol.tsx` | Hybrid cached Neural TTS + Browser Cache API + 950 ms latency guard + ranked OS voice fallback, custom parent voice-clip playback, sensory-safe Web Audio synth, and 70+ AAC pictograms |
 | Created | `src/components/TalkBoard.tsx` | Sentence strip builder, smart next-word prediction bar, Fitzgerald Key colour coding, LAMP consistent core spots, tap-dwell double-tap guard, and single-switch auto-scanning |
 | Created | `src/components/CalmPainToolkit.tsx`, `src/components/RoutineBoard.tsx` | Zones of Regulation check-in, guided breathing bubble, interactive Body Pain Map, First–Then board, visual schedules, and calm shrinking waiting timer |
 | Created | `src/components/PhonicsStudio.tsx` | Non-verbal UK Phonics Phases 1–5 studio: environmental sounds, pure phoneme & fused digraph cards, interactive Elkonin sound boxes, errorless receptive matching, and Avaz-style picture-to-text symbol keyboard |
@@ -138,6 +139,24 @@ flowchart TD
     E -- Tap Reaction --> G["Speak reaction + chime + POST /api/logs"]
     E -- Show My Teacher --> H["Open full-screen Monday News card"]
     E -- Print --> I["Render clean Weekend News handout"]
+```
+
+### Process G: Warm Natural Voice Engine & Eval Improvement Loop
+- **Role:** Delivers warm, reassuring, context-steered UK/US English speech (`aac`, `sos`, `calm`, `phonics`, `diary`) with `< 25 ms` repeat latency, zero offline disruption, and an automated + parent-in-the-loop eval harness that prevents robotic or mispronounced phonics regressions.
+- **Inputs & Triggers:** Child Mode speech calls (`speakText` with `context` + `voicePersona`), Parent Hub **Voice Lab (A/B)** votes (`POST /api/voice-eval`), or CLI benchmark runs (`npm run eval:voice:promote`).
+- **Step-by-Step Mechanics:** `prepareSpeechText()` shapes isolated phonics graphemes into schwa-free pure sounds and softens pauses. `speakText()` checks in-memory URL cache → Browser Cache API → `/api/tts` (which checks permanent Vercel Blob cache before synthesizing via Gemini 3.8 Flash TTS with 24 kHz PCM-to-WAV wrapping) while racing against a 950 ms AAC safety timer that falls back seamlessly to our ranked OS voice scorer (`Premium` > `Enhanced` > `Natural`). In parallel, `evals/voice/run-eval.ts` evaluates candidates across 24 clinical prompts using `ffmpeg` acoustic DSP (WPM, warmth ratio, clipping-free loudness safety), optional Gemini multimodal SLT audio judging, and Neon `voice_eval_rating` parent votes, promoting passing winners into `src/lib/voice-config.ts`.
+- **Outputs & Handoffs:** Promoted `ACTIVE_VOICE_CONFIG` (`iter2-warm-calibrated`: **97.9/100**, +17.4 pts vs baseline), permanently cached WAV files in Vercel Blob + browser Cache API, and leaderboard reports in `evals/voice/reports/latest.md`.
+
+```mermaid
+flowchart TD
+    A["Child taps tile / Phonics / Diary"] --> B["prepareSpeechText(text, context)"]
+    B --> C{"In-Memory or Browser Cache hit?"}
+    C -- Yes --> D["Play cached WAV in <20ms"]
+    C -- No --> E["Race /api/tts vs 950ms AAC safety timer"]
+    E -- "Blob HIT or Gemini TTS <950ms" --> F["Cache in Browser + Blob & play WAV"]
+    E -- "503 / Offline / >950ms" --> G["Speak via Ranked Enhanced Device Voice"]
+    H["evals/voice/run-eval.ts + Parent Blind A/B Votes"] --> I["Measure Warmth, Safety, Phonics Purity, WPM"]
+    I -- "Passes Gates" --> J["Promote Winner -> src/lib/voice-config.ts"]
 ```
 
 ---
