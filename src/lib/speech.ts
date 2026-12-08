@@ -374,6 +374,8 @@ export function speakText(text: string, opts: SpeechOptions = {}): void {
   }
 
   let settled = false;
+  const timeoutMs =
+    engine === "neural" ? 8000 : Math.max(4500, ACTIVE_VOICE_CONFIG.maxAllowedLatencyMs);
   const fallbackTimer = setTimeout(() => {
     if (!settled) {
       settled = true;
@@ -381,7 +383,7 @@ export function speakText(text: string, opts: SpeechOptions = {}): void {
       // while neural audio finishes caching in the background for next tap!
       speakWithDeviceTts(clean, opts);
     }
-  }, ACTIVE_VOICE_CONFIG.maxAllowedLatencyMs);
+  }, timeoutMs);
 
   fetchNeuralAudioUrl(clean, opts)
     .then(async (url) => {

@@ -136,7 +136,7 @@ export function ParentVoiceLab({
     const persona = getPersonaById(personaId);
     speakText(currentPrompt.text, {
       locale: persona.accent,
-      voiceEngine: activeChild.voiceEngine,
+      voiceEngine: neuralAvailable ? "neural" : activeChild.voiceEngine,
       voicePersona: persona.id,
       context: currentPrompt.context,
       rate: persona.deviceRate,
