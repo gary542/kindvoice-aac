@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
 import { GoogleGenAI, Modality } from "@google/genai";
 import { get, put } from "@vercel/blob";
 import { z } from "zod";
@@ -123,7 +123,54 @@ export async function POST(request: NextRequest) {
         });
       }
     } catch {
-      // Cache miss or transient blob error — proceed to synthesis
+      // Cache miss or transient blob error — check legacy cache or proceed to synthesis
+    }
+
+    // 1b. Auto-heal any previously cached iter3 clip (strip double-wrapped RIFF/C2PA) with 0 API quota!
+    try {
+      const legacyHash = crypto
+        .createHash("sha256")
+        .update(
+          JSON.stringify({
+            v: "iter3-gemini-transcript-v1",
+            model: process.env.GEMINI_TTS_MODEL || "gemini-3.8-flash-tts",
+            persona: persona.id,
+            voice: persona.geminiVoiceName,
+            context,
+            locale,
+            text: preparedText.toLowerCase(),
+          })
+        )
+        .digest("hex")
+        .slice(0, 32);
+      const legacyPath = `tts-cache/iter3-gemini-transcript-v1/${persona.id}/${legacyHash}.wav`;
+      const legacy = await get(legacyPath, { access: "private" });
+      if (legacy && legacy.statusCode === 200 && legacy.stream) {
+        const legacyBuf = Buffer.from(await new Response(legacy.stream).arrayBuffer());
+        // Strip the old outer 44-byte WAV header and re-normalize the inner Gemini payload cleanly
+        const innerPayload = legacyBuf.length > 44 ? legacyBuf.subarray(44) : legacyBuf;
+        const healed = normalizeGeminiAudioToWav(innerPayload);
+        after(async () => {
+          await put(cachePath, healed.buffer, {
+            access: "private",
+            contentType: healed.contentType,
+            addRandomSuffix: false,
+            allowOverwrite: true,
+          }).catch(() => {});
+        });
+        return new NextResponse(new Uint8Array(healed.buffer), {
+          status: 200,
+          headers: {
+            "Content-Type": healed.contentType,
+            "Cache-Control": "private, max-age=31536000, immutable",
+            "X-TTS-Cache": "HEALED",
+            "X-TTS-Persona": persona.id,
+            "X-TTS-Stripped-Chunks": healed.strippedMetadataChunks.join(",") || "none",
+          },
+        });
+      }
+    } catch {
+      // Legacy miss — proceed to fresh Gemini synthesis
     }
   }
 
@@ -186,14 +233,18 @@ export async function POST(request: NextRequest) {
     const normalized = normalizeGeminiAudioToWav(rawBytes, audioMimeType);
     const wavBytes = normalized.buffer;
 
-    // 3. Persist permanently to Vercel Blob cache so repeat taps cost $0
+    // 3. Persist permanently to Vercel Blob cache via Next.js `after()` so the serverless
+    //    function stays alive until the Blob write finishes (0ms added to response latency!)
     if (process.env.BLOB_READ_WRITE_TOKEN) {
-      put(cachePath, wavBytes, {
-        access: "private",
-        contentType: normalized.contentType,
-        addRandomSuffix: false,
-      }).catch(() => {
-        // Non-blocking cache write
+      after(async () => {
+        await put(cachePath, wavBytes, {
+          access: "private",
+          contentType: normalized.contentType,
+          addRandomSuffix: false,
+          allowOverwrite: true,
+        }).catch(() => {
+          // Non-fatal cache write failure
+        });
       });
     }
 

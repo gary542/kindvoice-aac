@@ -341,8 +341,10 @@ async function fetchNeuralAudioUrl(
     });
 
     if (res.status === 503) {
-      // Cache unavailability for 5 minutes so taps stay 0ms instant
-      neuralUnavailableUntil = Date.now() + 5 * 60 * 1000;
+      const errData = (await res.json().catch(() => null)) as { reason?: string } | null;
+      // Only back off 5 minutes when GEMINI_API_KEY is missing; transient rate limits recover in 15s
+      const backoffMs = errData?.reason === "no_api_key" ? 5 * 60 * 1000 : 15 * 1000;
+      neuralUnavailableUntil = Date.now() + backoffMs;
       return null;
     }
 
