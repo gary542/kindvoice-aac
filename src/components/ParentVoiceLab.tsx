@@ -8,7 +8,12 @@ import {
   getPersonaById,
   type SpeechContext,
 } from "@/lib/voice-config";
-import { speakText } from "@/lib/speech";
+import {
+  describePersonaDeviceVoice,
+  getAvailableVoices,
+  setNeuralAvailable as syncNeuralAvailability,
+  speakText,
+} from "@/lib/speech";
 
 interface ParentVoiceLabProps {
   activeChild: ChildProfileRow;
@@ -91,6 +96,7 @@ export function ParentVoiceLab({
   const [submitting, setSubmitting] = useState(false);
   const [totalVotes, setTotalVotes] = useState(0);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
+  const [, setVoicesTick] = useState(0);
 
   const loadLabData = useCallback(async () => {
     const [ttsRes, evalRes] = await Promise.all([
@@ -99,7 +105,9 @@ export function ParentVoiceLab({
     ]);
     if (ttsRes.ok) {
       const tts = await ttsRes.json();
-      setNeuralAvailable(Boolean(tts.neuralAvailable));
+      const avail = Boolean(tts.neuralAvailable);
+      setNeuralAvailable(avail);
+      syncNeuralAvailability(avail);
     }
     if (evalRes.ok) {
       const ev = await evalRes.json();
@@ -110,6 +118,16 @@ export function ParentVoiceLab({
 
   useEffect(() => {
     loadLabData();
+    const bump = () => {
+      getAvailableVoices();
+      setVoicesTick((n) => n + 1);
+    };
+    bump();
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.addEventListener("voiceschanged", bump);
+      return () =>
+        window.speechSynthesis.removeEventListener("voiceschanged", bump);
+    }
   }, [loadLabData]);
 
   const currentPrompt = EVAL_PROMPTS[promptIdx % EVAL_PROMPTS.length];
@@ -358,6 +376,13 @@ export function ParentVoiceLab({
                     <p className="text-xs text-[var(--kv-ink-muted)]">
                       {persona.tagline}
                     </p>
+                    {!neuralAvailable && (
+                      <p className="text-[11px] font-medium text-[var(--kv-brand-dark)] mt-1">
+                        Playing via:{" "}
+                        {describePersonaDeviceVoice(persona.id) ??
+                          "Loading browser voices…"}
+                      </p>
+                    )}
                   </div>
                   {stat && (
                     <span className="rounded-full bg-[var(--kv-surface)] border border-[var(--kv-border)] px-2.5 py-0.5 text-xs font-bold text-[var(--kv-brand)] shrink-0">

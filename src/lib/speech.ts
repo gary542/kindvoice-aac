@@ -46,9 +46,55 @@ const AVOID_VOICE_KEYWORDS = [
   "rocko",
   "eddy",
   "reed",
-  "sandy",
+  "fred",
+  "ralph",
+  "junior",
   "espeak",
 ];
+
+const FEMALE_VOICE_HINTS = [
+  "female",
+  "serena",
+  "martha",
+  "kate",
+  "shelley",
+  "flo",
+  "sandy",
+  "libby",
+  "sonia",
+  "maisie",
+  "samantha",
+  "ava",
+  "zoe",
+  "jenny",
+  "moira",
+  "karen",
+  "fiona",
+  "tessa",
+  "kathy",
+  "nicky",
+  "victoria",
+  "allison",
+];
+
+const MALE_VOICE_HINTS = [
+  "male",
+  "daniel",
+  "arthur",
+  "oliver",
+  "ryan",
+  "malcolm",
+  "alex",
+  "tom",
+  "aaron",
+  "gordon",
+  "jamie",
+  "lee",
+];
+
+export function setNeuralAvailable(available: boolean): void {
+  neuralUnavailableUntil = available ? 0 : Date.now() + 30 * 60 * 1000;
+}
 
 export function getAvailableVoices(): SpeechSynthesisVoice[] {
   if (typeof window === "undefined" || !("speechSynthesis" in window)) {
@@ -64,23 +110,43 @@ export function getAvailableVoices(): SpeechSynthesisVoice[] {
 function scoreDeviceVoice(
   voice: SpeechSynthesisVoice,
   locale: string,
-  personaPreferred: string[]
+  personaPreferred: string[],
+  targetGender: "female" | "male"
 ): number {
   const name = voice.name.toLowerCase();
-  const lang = voice.lang.toLowerCase();
-  const targetLocale = locale.toLowerCase();
+  const lang = voice.lang.replace("_", "-").toLowerCase();
+  const targetLocale = locale.replace("_", "-").toLowerCase();
   let score = 0;
 
   if (lang === targetLocale || lang.startsWith(targetLocale)) {
-    score += 40;
+    score += 45;
+  } else if (
+    targetLocale === "en-gb" &&
+    (lang.startsWith("en-ie") || lang.startsWith("en-au") || lang.startsWith("en-scot"))
+  ) {
+    // Allow warm UK-adjacent Commonwealth/Irish voices (Moira, Karen) if OS lacks UK female voices
+    score += 24;
   } else if (lang.startsWith("en")) {
-    score += 10;
+    score += 8;
   } else {
     return -100;
   }
 
   for (const bad of AVOID_VOICE_KEYWORDS) {
-    if (name.includes(bad)) score -= 45;
+    if (name.includes(bad)) score -= 60;
+  }
+
+  // Enforce gender match so female UK personas never collapse onto Daniel (male)
+  const looksFemale = FEMALE_VOICE_HINTS.some((kw) => name.includes(kw));
+  const looksMale =
+    !looksFemale && MALE_VOICE_HINTS.some((kw) => name.includes(kw));
+
+  if (targetGender === "female") {
+    if (looksFemale) score += 35;
+    if (looksMale) score -= 50;
+  } else {
+    if (looksMale) score += 35;
+    if (looksFemale) score -= 50;
   }
 
   // Highest priority: Apple Premium / Enhanced & Microsoft/Google Natural Neural voices
@@ -88,14 +154,15 @@ function scoreDeviceVoice(
   if (name.includes("natural")) score += 50;
   if (name.includes("enhanced")) score += 45;
   if (name.includes("neural")) score += 45;
-  if (name.includes("google uk")) score += 35;
 
-  // Match persona-preferred warm voices in priority order
-  personaPreferred.forEach((pref, idx) => {
-    if (name.includes(pref.toLowerCase())) {
-      score += Math.max(12, 36 - idx * 3);
+  // Strongly prioritize exact persona-specific voices so each persona maps to a distinct voice!
+  for (let idx = 0; idx < personaPreferred.length; idx++) {
+    const pref = personaPreferred[idx].toLowerCase();
+    if (name === pref || name.startsWith(`${pref} (`) || name.includes(pref)) {
+      score += Math.max(20, 75 - idx * 6);
+      break;
     }
-  });
+  }
 
   // Penalize low-quality compact voices when enhanced ones exist
   if (name.includes("compact")) score -= 20;
@@ -117,14 +184,26 @@ export function pickBestVoice(
   }
 
   const persona = getPersonaById(personaId);
+  const effectiveLocale = personaId ? persona.accent : locale;
   const ranked = [...voices]
     .map((v) => ({
       voice: v,
-      score: scoreDeviceVoice(v, locale, persona.preferredDeviceVoices),
+      score: scoreDeviceVoice(
+        v,
+        effectiveLocale,
+        persona.preferredDeviceVoices,
+        persona.gender
+      ),
     }))
     .sort((a, b) => b.score - a.score);
 
   return ranked[0]?.voice ?? voices[0] ?? null;
+}
+
+export function describePersonaDeviceVoice(personaId: string): string | null {
+  const persona = getPersonaById(personaId);
+  const voice = pickBestVoice(persona.accent, null, persona.id);
+  return voice ? `${voice.name} (${voice.lang})` : null;
 }
 
 export function stopSpeaking(): void {
