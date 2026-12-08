@@ -9,6 +9,7 @@ import {
   prepareSpeechText,
   type SpeechContext,
 } from "../../src/lib/voice-config";
+import { normalizeGeminiAudioToWav } from "../../src/lib/audio-pcm";
 import { analyzeAudioAcoustics } from "./acoustic-metrics";
 import { judgeAudioWithGemini } from "./judge";
 
@@ -46,6 +47,7 @@ interface CandidateSummary {
   avgMeanDb: number;
   volumeStdDevDb: number;
   clippingFreePct: number;
+  tailStaticFreePct: number;
   avgWarmth: number;
   avgPacing: number;
   avgSensorySafety: number;
@@ -60,24 +62,6 @@ interface CandidateSummary {
 const EVAL_DIR = path.resolve(process.cwd(), "evals/voice");
 const OUT_AUDIO_DIR = path.join(EVAL_DIR, ".cache-audio");
 const REPORTS_DIR = path.join(EVAL_DIR, "reports");
-
-function pcm24kToWav(pcm: Buffer): Buffer {
-  const header = Buffer.alloc(44);
-  header.write("RIFF", 0);
-  header.writeUInt32LE(36 + pcm.length, 4);
-  header.write("WAVE", 8);
-  header.write("fmt ", 12);
-  header.writeUInt32LE(16, 16);
-  header.writeUInt16LE(1, 20);
-  header.writeUInt16LE(1, 22);
-  header.writeUInt32LE(24000, 24);
-  header.writeUInt32LE(48000, 28);
-  header.writeUInt16LE(2, 32);
-  header.writeUInt16LE(16, 34);
-  header.write("data", 36);
-  header.writeUInt32LE(pcm.length, 40);
-  return Buffer.concat([header, pcm]);
-}
 
 async function synthesizeCandidateClip(
   candidate: CandidateConfig,
@@ -108,9 +92,13 @@ async function synthesizeCandidateClip(
       },
     });
     const part = res.candidates?.[0]?.content?.parts?.[0];
-    const b64 = part && "inlineData" in part ? part.inlineData?.data : null;
-    if (!b64) throw new Error("Empty Gemini TTS audio response");
-    fs.writeFileSync(outWav, pcm24kToWav(Buffer.from(b64, "base64")));
+    const inlineData = part && "inlineData" in part ? part.inlineData : null;
+    if (!inlineData?.data) throw new Error("Empty Gemini TTS audio response");
+    const normalized = normalizeGeminiAudioToWav(
+      Buffer.from(inlineData.data, "base64"),
+      inlineData.mimeType
+    );
+    fs.writeFileSync(outWav, normalized.buffer);
     return { ttfaMs: Math.round(performance.now() - t0), spokenText };
   }
 
@@ -267,6 +255,7 @@ async function main() {
     const wpms: number[] = [];
     const meanDbs: number[] = [];
     const clipFreeFlags: number[] = [];
+    const tailCleanFlags: number[] = [];
     const warmthScores: number[] = [];
     const pacingScores: number[] = [];
     const safetyScores: number[] = [];
@@ -311,6 +300,7 @@ async function main() {
       wpms.push(ac.wpm);
       meanDbs.push(ac.meanVolumeDb);
       clipFreeFlags.push(ac.clippingFree ? 1 : 0);
+      tailCleanFlags.push(ac.tailStaticFree ? 1 : 0);
       warmthScores.push(warmth);
       pacingScores.push(ac.pacingScore);
       safetyScores.push(safety);
@@ -323,6 +313,7 @@ async function main() {
     const avgPhonicsPurity = avg(phonicsScores);
     const volStd = stdDev(meanDbs);
     const clipFreePct = Math.round(avg(clipFreeFlags) * 100);
+    const tailStaticFreePct = Math.round(avg(tailCleanFlags) * 100);
     const avgTtfaMs = Math.round(avg(ttfas));
 
     // Weighted clinical AAC composite score (0-100)
@@ -337,6 +328,7 @@ async function main() {
 
     const gateNotes: string[] = [];
     if (clipFreePct < 100) gateNotes.push(`Clipping detected (${clipFreePct}% clean)`);
+    if (tailStaticFreePct < 100) gateNotes.push(`Tail static/C2PA crackle detected (${tailStaticFreePct}% clean)`);
     if (avgPhonicsPurity < 4.2) gateNotes.push(`Phonics purity ${avgPhonicsPurity}/5 < 4.2`);
     if (avgSensorySafety < 4.2) gateNotes.push(`Sensory safety ${avgSensorySafety}/5 < 4.2`);
     if (avgWarmth < 3.6) gateNotes.push(`Warmth ${avgWarmth}/5 < 3.6`);
@@ -353,6 +345,7 @@ async function main() {
       avgMeanDb: avg(meanDbs),
       volumeStdDevDb: volStd,
       clippingFreePct: clipFreePct,
+      tailStaticFreePct,
       avgWarmth,
       avgPacing,
       avgSensorySafety,

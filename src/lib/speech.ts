@@ -23,6 +23,22 @@ let activeAudioEl: HTMLAudioElement | null = null;
 let neuralUnavailableUntil = 0;
 const memoryAudioUrlCache = new Map<string, string>();
 const BROWSER_TTS_CACHE = `kindvoice-tts-${ACTIVE_VOICE_CONFIG.version}`;
+let prunedOldCaches = false;
+
+function pruneLegacyTtsCaches(): void {
+  if (prunedOldCaches || typeof caches === "undefined") return;
+  prunedOldCaches = true;
+  caches
+    .keys()
+    .then((keys) =>
+      Promise.all(
+        keys
+          .filter((k) => k.startsWith("kindvoice-tts-") && k !== BROWSER_TTS_CACHE)
+          .map((k) => caches.delete(k))
+      )
+    )
+    .catch(() => {});
+}
 
 // Robotic/novelty OS voices to avoid when picking a warm child-friendly voice
 const AVOID_VOICE_KEYWORDS = [
@@ -291,6 +307,7 @@ async function fetchNeuralAudioUrl(
   // Tier 2: Browser Cache API (works completely offline on tablets!)
   const virtualUrl = `/__tts_cache/${encodeURIComponent(cacheKey)}`;
   if (typeof caches !== "undefined") {
+    pruneLegacyTtsCaches();
     try {
       const cache = await caches.open(BROWSER_TTS_CACHE);
       const match = await cache.match(virtualUrl);

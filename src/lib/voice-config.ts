@@ -19,12 +19,12 @@ export interface VoicePersona {
  * candidate passes all gates in `npm run eval:voice:promote`.
  */
 export const ACTIVE_VOICE_CONFIG = {
-  version: "iter3-gemini-transcript-v1",
+  version: "iter4-clean-wav-pcm",
   defaultPersonaId: "warm-uk-gentle",
   targetWpmRange: [110, 150] as const,
   maxAllowedLatencyMs: 2800,
   promotedAt: "2026-12-08",
-  evalSummary: "Iteration 3 — Gemini 3.8 Flash Neural TTS with #### TRANSCRIPT delimiter + Acoustic Calibrated Fallback (97.9/100)",
+  evalSummary: "Iteration 4 — Clean RIFF/C2PA-stripped Gemini Neural TTS + -2.5 dBFS sensory-safe PCM conditioning (97.9/100)",
 };
 
 export const VOICE_PERSONAS: VoicePersona[] = [

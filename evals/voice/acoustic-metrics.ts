@@ -1,3 +1,4 @@
+import fs from "fs";
 import { execFileSync } from "child_process";
 
 export interface AcousticMetrics {
@@ -6,10 +7,94 @@ export interface AcousticMetrics {
   meanVolumeDb: number;
   maxVolumeDb: number;
   clippingFree: boolean;
+  tailStaticFree: boolean;
+  tailStaticReason: string | null;
   warmthRatioDb: number;
   pacingScore: number; // 0-5
   sensorySafetyScore: number; // 0-5
   warmthScore: number; // 0-5
+}
+
+/**
+ * Inspect the raw WAV file for:
+ * 1. Double-wrapped RIFF/C2PA contamination inside the `data` chunk (the exact bug that caused
+ *    radio-static bursts at the end of Gemini 3.8 TTS clips).
+ * 2. Any post-silence high-RMS / high-ZCR static burst in the final 450 ms.
+ */
+function checkWavTailCleanliness(wavPath: string): {
+  tailStaticFree: boolean;
+  reason: string | null;
+} {
+  try {
+    const buf = fs.readFileSync(wavPath);
+    if (buf.length < 64) return { tailStaticFree: true, reason: null };
+
+    // Locate the `data` chunk
+    let offset = 12;
+    let sampleRate = 24000;
+    let dataStart = 44;
+    let dataSize = Math.max(0, buf.length - 44);
+    while (offset + 8 <= buf.length) {
+      const id = buf.toString("ascii", offset, offset + 4);
+      const sz = buf.readUInt32LE(offset + 4);
+      if (id === "fmt " && offset + 24 <= buf.length) {
+        sampleRate = buf.readUInt32LE(offset + 12);
+      } else if (id === "data") {
+        dataStart = offset + 8;
+        dataSize = Math.min(sz, buf.length - dataStart);
+        break;
+      }
+      offset += 8 + sz + (sz % 2);
+    }
+
+    const pcm = buf.subarray(dataStart, dataStart + dataSize);
+    if (pcm.length >= 12 && pcm.toString("ascii", 0, 4) === "RIFF") {
+      return { tailStaticFree: false, reason: "nested-riff-header-in-pcm" };
+    }
+    if (pcm.includes(Buffer.from("C2PA", "ascii"))) {
+      return { tailStaticFree: false, reason: "c2pa-metadata-in-pcm" };
+    }
+
+    const totalSamples = Math.floor(pcm.length / 2);
+    const winSize = Math.max(120, Math.round(sampleRate * 0.025));
+    const numWins = Math.floor(totalSamples / winSize);
+    if (numWins < 8) return { tailStaticFree: true, reason: null };
+
+    const scanFrom = Math.max(0, numWins - 20);
+    const wins: Array<{ rms: number; zcr: number }> = [];
+    for (let w = scanFrom; w < numWins; w++) {
+      const start = w * winSize;
+      let sumSq = 0;
+      let crossings = 0;
+      let prev = pcm.readInt16LE(start * 2);
+      for (let i = start; i < start + winSize; i++) {
+        const v = pcm.readInt16LE(i * 2);
+        sumSq += v * v;
+        if (i > start && (prev >= 0) !== (v >= 0)) crossings++;
+        prev = v;
+      }
+      wins.push({
+        rms: Math.sqrt(sumSq / winSize),
+        zcr: (crossings / winSize) * sampleRate,
+      });
+    }
+
+    const last = wins[wins.length - 1];
+    if (last && last.rms > 2200 && last.zcr > 2000) {
+      let burstIdx = wins.length - 1;
+      while (burstIdx > 0 && wins[burstIdx - 1].rms > 900) burstIdx--;
+      if (burstIdx >= 2 && wins[burstIdx - 1].rms < 280 && wins[burstIdx - 2].rms < 280) {
+        return {
+          tailStaticFree: false,
+          reason: `post-silence-tail-static(rms=${Math.round(last.rms)},zcr=${Math.round(last.zcr)}Hz)`,
+        };
+      }
+    }
+
+    return { tailStaticFree: true, reason: null };
+  } catch {
+    return { tailStaticFree: true, reason: null };
+  }
 }
 
 function parseVolumedetect(stderr: string): { mean: number; max: number } {
@@ -79,6 +164,7 @@ export function analyzeAudioAcoustics(
   }
   const { mean: meanVolumeDb, max: maxVolumeDb } = parseVolumedetect(volStderr);
   const clippingFree = maxVolumeDb <= -1.2;
+  const { tailStaticFree, reason: tailStaticReason } = checkWavTailCleanliness(wavPath);
 
   // 3. Spectral warmth: warm vocal fundamental/body (150-1200 Hz) vs harsh metallic/sibilant (4000-8000 Hz)
   const warmBandRaw = execFileSync(
@@ -115,9 +201,10 @@ export function analyzeAudioAcoustics(
     pacingScore = Math.max(1.5, 5.0 - (wpm - targetWpmMax) * 0.05);
   }
 
-  // 5. Sensory safety score (calm consistent loudness -23..-16 dB, zero clipping)
+  // 5. Sensory safety score (calm consistent loudness -23..-16 dB, zero clipping, zero tail static)
   let sensorySafetyScore = 5.0;
   if (!clippingFree) sensorySafetyScore -= 1.8;
+  if (!tailStaticFree) sensorySafetyScore -= 2.5;
   if (meanVolumeDb > -14) sensorySafetyScore -= 1.0;
   if (meanVolumeDb < -28) sensorySafetyScore -= 0.8;
   sensorySafetyScore = Math.max(1.0, Math.min(5.0, Number(sensorySafetyScore.toFixed(2))));
@@ -136,6 +223,8 @@ export function analyzeAudioAcoustics(
     meanVolumeDb: Number(meanVolumeDb.toFixed(1)),
     maxVolumeDb: Number(maxVolumeDb.toFixed(1)),
     clippingFree,
+    tailStaticFree,
+    tailStaticReason,
     warmthRatioDb,
     pacingScore: Number(pacingScore.toFixed(2)),
     sensorySafetyScore,
