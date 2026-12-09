@@ -12,13 +12,18 @@ export default function SignUpPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [childName, setChildName] = useState("");
-  const [childAge, setChildAge] = useState(8);
+  const [childAge, setChildAge] = useState("8");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError("");
+    const age = Number(childAge);
+    if (!Number.isInteger(age) || age < 1 || age > 25) {
+      setError("Please enter a whole-number age from 1 to 25.");
+      return;
+    }
     setLoading(true);
     try {
       const { error: authError } = await authClient.signUp.email({
@@ -40,7 +45,7 @@ export default function SignUpPage() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             name: childName.trim(),
-            age: childAge,
+            age,
             voiceLocale: "en-GB",
             gridCols: 4,
             phonicsPhase: 2,
@@ -140,10 +145,13 @@ export default function SignUpPage() {
                 Age
                 <input
                   type="number"
+                  required
+                  step={1}
+                  inputMode="numeric"
                   min={1}
                   max={25}
                   value={childAge}
-                  onChange={(e) => setChildAge(Number(e.target.value) || 8)}
+                  onChange={(e) => setChildAge(e.target.value)}
                   className="rounded-xl border-2 border-[var(--kv-border)] bg-[var(--kv-bg)] px-3.5 py-2.5 text-base font-normal focus:border-[var(--kv-brand)] focus:outline-none"
                 />
               </label>

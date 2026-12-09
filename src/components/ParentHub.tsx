@@ -92,7 +92,7 @@ export function ParentHub({
   // Child settings form state
   const [form, setForm] = useState({
     name: activeChild.name,
-    age: activeChild.age,
+    age: String(activeChild.age),
     parentPin: activeChild.parentPin,
     voiceLocale: activeChild.voiceLocale as "en-GB" | "en-US",
     voiceName: activeChild.voiceName ?? "",
@@ -117,7 +117,7 @@ export function ParentHub({
 
   // Add new child state
   const [newChildName, setNewChildName] = useState("");
-  const [newChildAge, setNewChildAge] = useState(8);
+  const [newChildAge, setNewChildAge] = useState("8");
 
   // Tile customiser state
   const [editBoard, setEditBoard] = useState("core");
@@ -150,7 +150,7 @@ export function ParentHub({
   useEffect(() => {
     setForm({
       name: activeChild.name,
-      age: activeChild.age,
+      age: String(activeChild.age),
       parentPin: activeChild.parentPin,
       voiceLocale: activeChild.voiceLocale as "en-GB" | "en-US",
       voiceName: activeChild.voiceName ?? "",
@@ -189,6 +189,11 @@ export function ParentHub({
 
   async function saveChildSettings(e?: React.FormEvent) {
     e?.preventDefault();
+    const age = Number(form.age);
+    if (!Number.isInteger(age) || age < 1 || age > 25) {
+      flashStatus("Please enter a whole-number age from 1 to 25.");
+      return;
+    }
     setSaving(true);
     try {
       const res = await fetch(`/api/children/${activeChild.id}`, {
@@ -196,6 +201,7 @@ export function ParentHub({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           ...form,
+          age,
           voiceName: form.voiceName || null,
         }),
       });
@@ -214,6 +220,11 @@ export function ParentHub({
   async function handleAddChild(e: React.FormEvent) {
     e.preventDefault();
     if (!newChildName.trim()) return;
+    const age = Number(newChildAge);
+    if (!Number.isInteger(age) || age < 1 || age > 25) {
+      flashStatus("Please enter a whole-number age from 1 to 25.");
+      return;
+    }
     setSaving(true);
     try {
       const res = await fetch("/api/children", {
@@ -221,7 +232,7 @@ export function ParentHub({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: newChildName.trim(),
-          age: newChildAge,
+          age,
           voiceLocale: "en-GB",
         }),
       });
@@ -517,11 +528,14 @@ export function ParentHub({
                 Age
                 <input
                   type="number"
+                  required
+                  step={1}
+                  inputMode="numeric"
                   min={1}
                   max={25}
                   value={form.age}
                   onChange={(e) =>
-                    setForm({ ...form, age: Number(e.target.value) || 8 })
+                    setForm({ ...form, age: e.target.value })
                   }
                   className="rounded-xl border-2 border-[var(--kv-border)] bg-[var(--kv-bg)] px-3 py-2 text-base"
                 />
@@ -816,10 +830,13 @@ export function ParentHub({
               Age
               <input
                 type="number"
+                required
+                step={1}
+                inputMode="numeric"
                 min={1}
                 max={25}
                 value={newChildAge}
-                onChange={(e) => setNewChildAge(Number(e.target.value) || 8)}
+                onChange={(e) => setNewChildAge(e.target.value)}
                 className="rounded-xl border-2 border-[var(--kv-border)] bg-[var(--kv-bg)] px-3 py-2 text-sm"
               />
             </label>
