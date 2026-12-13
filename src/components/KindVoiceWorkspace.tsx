@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   BookHeart,
@@ -9,12 +9,18 @@ import {
   HeartPulse,
   Lock,
   MessageSquareHeart,
+  Pencil,
+  Plus,
+  RotateCcw,
   ShieldAlert,
+  Trash2,
+  Unlock,
   Volume2,
   X,
 } from "lucide-react";
 import type {
   AacTileRow,
+  ChildCustomConfig,
   ChildProfileRow,
   CommunicationLogRow,
   DiaryEntryRow,
@@ -22,6 +28,7 @@ import type {
   ScheduleStep,
   VisualScheduleRow,
 } from "@/db/schema";
+import type { PartOfSpeech } from "@/data/aac-defaults";
 import { authClient } from "@/lib/auth-client";
 import { TalkBoard } from "@/components/TalkBoard";
 import { CalmPainToolkit } from "@/components/CalmPainToolkit";
@@ -29,7 +36,14 @@ import { RoutineBoard } from "@/components/RoutineBoard";
 import { PhonicsStudio } from "@/components/PhonicsStudio";
 import { DailyDiary } from "@/components/DailyDiary";
 import { ParentHub, type ParentTab } from "@/components/ParentHub";
-import { speakText } from "@/lib/speech";
+import {
+  buildChildSpeechOptions,
+  initSpeechEngine,
+  resetSpeechSession,
+  speakText,
+} from "@/lib/speech";
+import { CORE_STITCH_VOCABULARY } from "@/lib/voice-config";
+import { prewarmPhrases } from "@/lib/speech-prewarm";
 
 interface WorkspaceData {
   parent: { id: string; name: string; email: string };
@@ -44,13 +58,13 @@ interface WorkspaceData {
 
 type ChildTab = "talk" | "calm" | "routine" | "phonics" | "diary";
 
-const SOS_CARDS = [
-  { label: "I need help NOW", spoken: "I need help right now please." },
-  { label: "Too loud — ear defenders", spoken: "It is too loud. I need my ear defenders." },
-  { label: "I need a quiet break", spoken: "I feel overwhelmed. I need a quiet break." },
-  { label: "Something hurts", spoken: "Something hurts on my body. Please help me." },
-  { label: "Toilet right now", spoken: "I need to go to the toilet right now." },
-  { label: "Stop — give me space", spoken: "Please stop and give me some calm space." },
+const DEFAULT_SOS_CARDS = [
+  { id: "sos-help", label: "I need help NOW", spoken: "I need help right now please." },
+  { id: "sos-loud", label: "Too loud — ear defenders", spoken: "It is too loud. I need my ear defenders." },
+  { id: "sos-break", label: "I need a quiet break", spoken: "I feel overwhelmed. I need a quiet break." },
+  { id: "sos-hurt", label: "Something hurts", spoken: "Something hurts on my body. Please help me." },
+  { id: "sos-toilet", label: "Toilet right now", spoken: "I need to go to the toilet right now." },
+  { id: "sos-space", label: "Stop — give me space", spoken: "Please stop and give me some calm space." },
 ];
 
 export function KindVoiceWorkspace({ initialData }: { initialData: WorkspaceData }) {
@@ -59,14 +73,89 @@ export function KindVoiceWorkspace({ initialData }: { initialData: WorkspaceData
   const [activeTab, setActiveTab] = useState<ChildTab>("talk");
   const [showSosOverlay, setShowSosOverlay] = useState(false);
 
-  // PIN-protected Parent Hub gate (keeps Child Mode safe from accidental taps!)
+  // PIN-protected Parent Hub & In-Place Edit Mode gate (keeps Child Mode safe!)
   const [showPinModal, setShowPinModal] = useState(false);
   const [pinEntry, setPinEntry] = useState("");
   const [pinError, setPinError] = useState("");
   const [parentUnlocked, setParentUnlocked] = useState(false);
+  const [editMode, setEditMode] = useState(false);
+  const [pinTarget, setPinTarget] = useState<"parent" | "edit">("parent");
   const [pendingParentTab, setPendingParentTab] = useState<ParentTab>("settings");
 
+  // SOS overlay inline editing state
+  const [newSosLabel, setNewSosLabel] = useState("");
+  const [newSosSpoken, setNewSosSpoken] = useState("");
+
   const child = data.activeChild;
+  const voiceConfigSignatureRef = useRef<string | null>(null);
+
+  const sosCards = useMemo(() => {
+    const custom = child.customConfigJson?.sosCards;
+    return custom && custom.length > 0 ? custom : DEFAULT_SOS_CARDS;
+  }, [child.customConfigJson?.sosCards]);
+
+  const sosSpeechOpts = useMemo(
+    () => buildChildSpeechOptions(child, "sos"),
+    [
+      child.voiceLocale,
+      child.voiceName,
+      child.voiceEngine,
+      child.voicePersona,
+      child.voiceRate,
+      child.voicePitch,
+    ]
+  );
+
+  const aacSpeechOpts = useMemo(
+    () => buildChildSpeechOptions(child, "aac"),
+    [
+      child.voiceLocale,
+      child.voiceName,
+      child.voiceEngine,
+      child.voicePersona,
+      child.voiceRate,
+      child.voicePitch,
+    ]
+  );
+
+  // Initialize speech capability check & prewarm core stitching vocabulary + urgent SOS phrases
+  // once per voice profile so EVERY tab (Talk, Phonics Keyboard, Calm, Routine, Diary) shares
+  // instant <5ms stitched neural playback in the exact same warm female voice.
+  useEffect(() => {
+    const signature = `${child.id}|${child.voicePersona}|${child.voiceEngine}|${child.voiceName ?? ""}|${child.voiceLocale}`;
+    if (
+      voiceConfigSignatureRef.current !== null &&
+      voiceConfigSignatureRef.current !== signature
+    ) {
+      resetSpeechSession();
+    }
+    voiceConfigSignatureRef.current = signature;
+
+    const controller = new AbortController();
+    void initSpeechEngine().then(() => {
+      if (controller.signal.aborted) return;
+      void prewarmPhrases(
+        [
+          ...CORE_STITCH_VOCABULARY.map((word) => ({
+            text: word,
+            context: "aac" as const,
+          })),
+          { text: "I need help please.", context: "sos" as const },
+          ...sosCards.map((c) => ({ text: c.spoken, context: "sos" as const })),
+        ],
+        aacSpeechOpts,
+        { concurrency: 3, synthesizeMissing: 4, maxItems: 40, signal: controller.signal }
+      );
+    });
+    return () => controller.abort();
+  }, [
+    child.id,
+    child.voicePersona,
+    child.voiceEngine,
+    child.voiceName,
+    child.voiceLocale,
+    aacSpeechOpts,
+  ]);
 
   // Apply Child's Sensory Theme & Reduced Motion globally
   useEffect(() => {
@@ -135,12 +224,15 @@ export function KindVoiceWorkspace({ initialData }: { initialData: WorkspaceData
   );
 
   const handleUpdateSchedule = useCallback(
-    async (scheduleId: string, stepsJson: ScheduleStep[]) => {
-      // Optimistic update for instant child feedback
+    async (
+      scheduleId: string,
+      patch: { title?: string; stepsJson?: ScheduleStep[] }
+    ) => {
+      // Optimistic update for instant child & parent feedback
       setData((prev) => ({
         ...prev,
         schedules: prev.schedules.map((s) =>
-          s.id === scheduleId ? { ...s, stepsJson } : s
+          s.id === scheduleId ? { ...s, ...patch } : s
         ),
       }));
       await fetch("/api/schedules", {
@@ -149,8 +241,161 @@ export function KindVoiceWorkspace({ initialData }: { initialData: WorkspaceData
         body: JSON.stringify({
           id: scheduleId,
           childId: child.id,
-          stepsJson,
+          ...patch,
         }),
+      });
+    },
+    [child.id]
+  );
+
+  const handleCreateSchedule = useCallback(
+    async (payload: {
+      title: string;
+      kind: "first-then" | "schedule";
+      stepsJson: ScheduleStep[];
+    }): Promise<VisualScheduleRow | null> => {
+      const res = await fetch("/api/schedules", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          childId: child.id,
+          ...payload,
+        }),
+      });
+      if (!res.ok) return null;
+      const { schedule } = (await res.json()) as { schedule: VisualScheduleRow };
+      setData((prev) => ({
+        ...prev,
+        schedules: [...prev.schedules, schedule],
+      }));
+      return schedule;
+    },
+    [child.id]
+  );
+
+  const handleDeleteSchedule = useCallback(
+    async (scheduleId: string) => {
+      setData((prev) => ({
+        ...prev,
+        schedules: prev.schedules.filter((s) => s.id !== scheduleId),
+      }));
+      await fetch(
+        `/api/schedules?id=${encodeURIComponent(scheduleId)}&childId=${encodeURIComponent(child.id)}`,
+        { method: "DELETE" }
+      );
+    },
+    [child.id]
+  );
+
+  const handleCreateTile = useCallback(
+    async (payload: {
+      boardKey: string;
+      label: string;
+      spokenText: string;
+      partOfSpeech: PartOfSpeech;
+      symbolKey: string;
+      imagePathname?: string | null;
+      targetBoard?: string | null;
+    }): Promise<AacTileRow | null> => {
+      const res = await fetch("/api/tiles", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          childId: child.id,
+          ...payload,
+        }),
+      });
+      if (!res.ok) return null;
+      const { tile } = (await res.json()) as { tile: AacTileRow };
+      setData((prev) => ({
+        ...prev,
+        tiles: [...prev.tiles, tile],
+      }));
+      return tile;
+    },
+    [child.id]
+  );
+
+  const handleUpdateTile = useCallback(
+    async (
+      tileId: string,
+      patch: {
+        label?: string;
+        spokenText?: string;
+        partOfSpeech?: PartOfSpeech;
+        symbolKey?: string;
+        imagePathname?: string | null;
+        isHidden?: boolean;
+      }
+    ) => {
+      setData((prev) => ({
+        ...prev,
+        tiles: prev.tiles.map((t) => (t.id === tileId ? { ...t, ...patch } : t)),
+      }));
+      await fetch("/api/tiles", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: tileId,
+          childId: child.id,
+          ...patch,
+        }),
+      });
+    },
+    [child.id]
+  );
+
+  const handleDeleteTile = useCallback(
+    async (tileId: string) => {
+      setData((prev) => ({
+        ...prev,
+        tiles: prev.tiles.filter((t) => t.id !== tileId),
+      }));
+      await fetch(
+        `/api/tiles?id=${encodeURIComponent(tileId)}&childId=${encodeURIComponent(child.id)}`,
+        { method: "DELETE" }
+      );
+    },
+    [child.id]
+  );
+
+  const handleDeleteDiaryEntry = useCallback(
+    async (entryId: string) => {
+      setData((prev) => ({
+        ...prev,
+        diaryEntries: prev.diaryEntries.filter((d) => d.id !== entryId),
+      }));
+      await fetch(
+        `/api/diary?id=${encodeURIComponent(entryId)}&childId=${encodeURIComponent(child.id)}`,
+        { method: "DELETE" }
+      );
+    },
+    [child.id]
+  );
+
+  const handleUpdateCustomConfig = useCallback(
+    async (updater: (prev: ChildCustomConfig) => ChildCustomConfig) => {
+      let nextConfig: ChildCustomConfig = {};
+      setData((prev) => {
+        const currentCfg = prev.activeChild.customConfigJson ?? {};
+        nextConfig = updater(currentCfg);
+        return {
+          ...prev,
+          activeChild: {
+            ...prev.activeChild,
+            customConfigJson: nextConfig,
+          },
+          children: prev.children.map((c) =>
+            c.id === prev.activeChild.id
+              ? { ...c, customConfigJson: nextConfig }
+              : c
+          ),
+        };
+      });
+      await fetch(`/api/children/${encodeURIComponent(child.id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ customConfigJson: nextConfig }),
       });
     },
     [child.id]
@@ -218,7 +463,19 @@ export function KindVoiceWorkspace({ initialData }: { initialData: WorkspaceData
   );
 
   function openParentWithTab(targetTab: ParentTab) {
+    setPinTarget("parent");
     setPendingParentTab(targetTab);
+    setPinEntry("");
+    setPinError("");
+    setShowPinModal(true);
+  }
+
+  function requestEditMode() {
+    if (editMode) {
+      setEditMode(false);
+      return;
+    }
+    setPinTarget("edit");
     setPinEntry("");
     setPinError("");
     setShowPinModal(true);
@@ -230,7 +487,11 @@ export function KindVoiceWorkspace({ initialData }: { initialData: WorkspaceData
       setShowPinModal(false);
       setPinEntry("");
       setPinError("");
-      setParentUnlocked(true);
+      if (pinTarget === "edit") {
+        setEditMode(true);
+      } else {
+        setParentUnlocked(true);
+      }
     } else {
       setPinError("Incorrect 4-digit PIN (default is 1234).");
     }
@@ -256,7 +517,10 @@ export function KindVoiceWorkspace({ initialData }: { initialData: WorkspaceData
           logs={data.logs}
           diaryEntries={data.diaryEntries}
           initialTab={pendingParentTab}
-          onClose={() => setParentUnlocked(false)}
+          onClose={() => {
+            resetSpeechSession();
+            setParentUnlocked(false);
+          }}
           onSelectChild={(id) => refreshWorkspace(id)}
           onRefresh={refreshWorkspace}
           onSignOut={handleSignOut}
@@ -283,7 +547,7 @@ export function KindVoiceWorkspace({ initialData }: { initialData: WorkspaceData
                 {child.name}’s Voice
               </p>
               <p className="text-[11px] font-medium text-[var(--kv-ink-muted)]">
-                KindVoice AAC • {child.voiceLocale === "en-GB" ? "UK English" : "US English"}
+                KindVoice AAC • Samantha Voice
               </p>
             </div>
           </div>
@@ -294,21 +558,35 @@ export function KindVoiceWorkspace({ initialData }: { initialData: WorkspaceData
               type="button"
               onClick={() => {
                 setShowSosOverlay(true);
-                speakText("I need help please.", {
-                  locale: child.voiceLocale,
-                  voiceName: child.voiceName,
-                  voiceEngine: child.voiceEngine,
-                  voicePersona: child.voicePersona,
-                  context: "sos",
-                  rate: child.voiceRate,
-                  pitch: child.voicePitch,
-                });
+                speakText("I need help please.", sosSpeechOpts);
                 handleLogEvent("sos", "Opened SOS I Need Help bar");
               }}
               className="aac-tile inline-flex items-center gap-1.5 rounded-xl border-2 border-[#9B2C1B] bg-[var(--kv-sos)] hover:brightness-110 text-white px-3.5 py-2 text-sm font-bold cursor-pointer"
             >
               <ShieldAlert className="w-4 h-4" />
               <span>I Need Help</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={requestEditMode}
+              className={`inline-flex items-center gap-1.5 rounded-xl border-2 px-3 py-2 text-xs sm:text-sm font-semibold cursor-pointer transition-colors ${
+                editMode
+                  ? "border-amber-500 bg-amber-100 text-amber-950"
+                  : "border-[var(--kv-border)] bg-[var(--kv-bg)] hover:border-[var(--kv-brand)] text-[var(--kv-ink)]"
+              }`}
+            >
+              {editMode ? (
+                <>
+                  <Unlock className="w-3.5 h-3.5 text-amber-700" />
+                  <span className="hidden sm:inline">Lock Editing</span>
+                </>
+              ) : (
+                <>
+                  <Pencil className="w-3.5 h-3.5 text-[var(--kv-brand)]" />
+                  <span className="hidden sm:inline">Edit Page</span>
+                </>
+              )}
             </button>
 
             <button
@@ -355,23 +633,61 @@ export function KindVoiceWorkspace({ initialData }: { initialData: WorkspaceData
         </nav>
       </header>
 
+      {/* ── Parent Edit Mode Banner (visible across every tab until locked for child) ── */}
+      {editMode && (
+        <div className="no-print bg-amber-50 border-b-2 border-amber-300 text-amber-950">
+          <div className="max-w-6xl mx-auto px-3 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
+            <div className="flex items-center gap-2 font-semibold">
+              <Pencil className="w-4 h-4 text-amber-700 shrink-0" />
+              <span>
+                <strong>Parent Edit Mode</strong> — Add, edit, or delete cards, foods, schedules, calmers, phonics words, or diary stories on any page.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setEditMode(false)}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#1F6F78] hover:bg-[#15535A] text-white px-3.5 py-1.5 text-xs font-bold cursor-pointer"
+            >
+              <Lock className="w-3.5 h-3.5" />
+              Lock for {child.name}
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* ── Active Child Mode Workspace ── */}
       <main className="flex-1 max-w-6xl w-full mx-auto px-3 sm:px-5 py-4 sm:py-5">
         {activeTab === "talk" && (
           <TalkBoard
             child={child}
             tiles={data.tiles}
+            editMode={editMode}
+            onRequestEditMode={requestEditMode}
+            onCreateTile={handleCreateTile}
+            onUpdateTile={handleUpdateTile}
+            onDeleteTile={handleDeleteTile}
             onLogEvent={handleLogEvent}
           />
         )}
         {activeTab === "calm" && (
-          <CalmPainToolkit child={child} onLogEvent={handleLogEvent} />
+          <CalmPainToolkit
+            child={child}
+            editMode={editMode}
+            onRequestEditMode={requestEditMode}
+            onUpdateCustomConfig={handleUpdateCustomConfig}
+            onLogEvent={handleLogEvent}
+          />
         )}
         {activeTab === "routine" && (
           <RoutineBoard
             child={child}
             schedules={data.schedules}
+            editMode={editMode}
+            onRequestEditMode={requestEditMode}
             onUpdateSchedule={handleUpdateSchedule}
+            onCreateSchedule={handleCreateSchedule}
+            onDeleteSchedule={handleDeleteSchedule}
+            onUpdateCustomConfig={handleUpdateCustomConfig}
             onLogEvent={handleLogEvent}
           />
         )}
@@ -380,6 +696,9 @@ export function KindVoiceWorkspace({ initialData }: { initialData: WorkspaceData
             child={child}
             tiles={data.tiles}
             progress={data.phonicsProgress}
+            editMode={editMode}
+            onRequestEditMode={requestEditMode}
+            onUpdateCustomConfig={handleUpdateCustomConfig}
             onRecordProgress={handleRecordPhonics}
           />
         )}
@@ -387,8 +706,11 @@ export function KindVoiceWorkspace({ initialData }: { initialData: WorkspaceData
           <DailyDiary
             child={child}
             entries={data.diaryEntries}
+            editMode={editMode}
             onOpenParentDiary={() => openParentWithTab("diary")}
             onToggleFavorite={handleToggleDiaryFavorite}
+            onDeleteDiaryEntry={handleDeleteDiaryEntry}
+            onRefresh={() => refreshWorkspace(child.id)}
             onLogEvent={handleLogEvent}
           />
         )}
@@ -421,29 +743,103 @@ export function KindVoiceWorkspace({ initialData }: { initialData: WorkspaceData
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {SOS_CARDS.map((card) => (
-                <button
-                  key={card.label}
-                  type="button"
-                  onClick={() => {
-                    speakText(card.spoken, {
-                      locale: child.voiceLocale,
-                      voiceName: child.voiceName,
-                      voiceEngine: child.voiceEngine,
-                      voicePersona: child.voicePersona,
-                      context: "sos",
-                      rate: child.voiceRate,
-                      pitch: child.voicePitch,
-                    });
-                    handleLogEvent("sos", card.spoken);
-                  }}
-                  className="aac-tile rounded-2xl border-2 border-b-4 border-[var(--kv-sos)] bg-[var(--kv-sos-soft)] text-[#4E1108] p-4 flex items-center justify-between gap-3 text-left font-bold text-lg cursor-pointer"
-                >
-                  <span>{card.label}</span>
-                  <Volume2 className="w-6 h-6 shrink-0" />
-                </button>
+              {sosCards.map((card) => (
+                <div key={card.id} className="relative">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      speakText(card.spoken, sosSpeechOpts);
+                      handleLogEvent("sos", card.spoken);
+                    }}
+                    className="w-full aac-tile rounded-2xl border-2 border-b-4 border-[var(--kv-sos)] bg-[var(--kv-sos-soft)] text-[#4E1108] p-4 flex items-center justify-between gap-3 text-left font-bold text-lg cursor-pointer"
+                  >
+                    <span className={editMode ? "pr-8" : ""}>{card.label}</span>
+                    {!editMode && <Volume2 className="w-6 h-6 shrink-0" />}
+                  </button>
+                  {editMode && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleUpdateCustomConfig((prev) => ({
+                          ...prev,
+                          sosCards: sosCards.filter((c) => c.id !== card.id),
+                        }))
+                      }
+                      aria-label={`Delete ${card.label}`}
+                      className="absolute top-3 right-3 rounded-lg bg-white/95 border border-red-300 p-1.5 text-red-700 hover:bg-red-50 cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
               ))}
             </div>
+
+            {editMode && (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const label = newSosLabel.trim();
+                  if (!label) return;
+                  const spoken = newSosSpoken.trim() || label;
+                  await handleUpdateCustomConfig((prev) => ({
+                    ...prev,
+                    sosCards: [
+                      ...sosCards,
+                      { id: `sos-${Date.now()}`, label, spoken },
+                    ],
+                  }));
+                  setNewSosLabel("");
+                  setNewSosSpoken("");
+                }}
+                className="mt-3 rounded-2xl border-2 border-dashed border-[var(--kv-sos)]/50 bg-[var(--kv-bg)] p-3 flex flex-col gap-2"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-[#7F1D1D]">
+                    + Add Custom Urgent Help Button
+                  </span>
+                  {child.customConfigJson?.sosCards && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleUpdateCustomConfig((prev) => ({
+                          ...prev,
+                          sosCards: undefined,
+                        }))
+                      }
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--kv-brand)] hover:underline cursor-pointer"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      Restore defaults
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <input
+                    type="text"
+                    required
+                    value={newSosLabel}
+                    onChange={(e) => setNewSosLabel(e.target.value)}
+                    placeholder="Button label (e.g. Call Mum)"
+                    className="rounded-lg border border-[var(--kv-border)] bg-[var(--kv-surface)] px-2.5 py-1.5 text-xs font-medium"
+                  />
+                  <input
+                    type="text"
+                    value={newSosSpoken}
+                    onChange={(e) => setNewSosSpoken(e.target.value)}
+                    placeholder="Spoken sentence (optional)"
+                    className="rounded-lg border border-[var(--kv-border)] bg-[var(--kv-surface)] px-2.5 py-1.5 text-xs"
+                  />
+                  <button
+                    type="submit"
+                    className="inline-flex items-center justify-center gap-1 rounded-lg bg-[var(--kv-sos)] text-white px-3 py-1.5 text-xs font-semibold cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Add Help Card
+                  </button>
+                </div>
+              </form>
+            )}
 
             <div className="mt-4 flex flex-wrap justify-between gap-2">
               <button
@@ -489,7 +885,10 @@ export function KindVoiceWorkspace({ initialData }: { initialData: WorkspaceData
               </button>
             </div>
             <p className="text-sm text-[var(--kv-ink-muted)]">
-              Enter your 4-digit Parent PIN to customise boards, sensory settings, and printable passports. (Default PIN: <strong>1234</strong>)
+              {pinTarget === "edit"
+                ? `Enter your 4-digit Parent PIN to unlock Edit Mode so you can add, edit, or delete schedules, foods, activities, calmers, phonics, and diary cards. (Default PIN: `
+                : `Enter your 4-digit Parent PIN to customise boards, sensory settings, and printable passports. (Default PIN: `}
+              <strong>1234</strong>)
             </p>
             <input
               type="password"
@@ -514,7 +913,7 @@ export function KindVoiceWorkspace({ initialData }: { initialData: WorkspaceData
                 type="submit"
                 className="flex-1 rounded-xl bg-[var(--kv-brand)] hover:bg-[var(--kv-brand-dark)] text-white py-3 font-semibold cursor-pointer"
               >
-                Unlock Parent Hub
+                {pinTarget === "edit" ? "Unlock Edit Mode" : "Unlock Parent Hub"}
               </button>
               <button
                 type="button"

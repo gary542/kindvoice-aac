@@ -9,6 +9,7 @@ import {
   type ChildProfileRow,
 } from "@/db";
 import { DEFAULT_AAC_TILES, DEFAULT_SCHEDULES } from "@/data/aac-defaults";
+import { getDefaultTileAudioSpec } from "@/data/static-audio-catalog";
 
 export async function createSeededChildProfile(params: {
   parentUserId: string;
@@ -37,21 +38,26 @@ export async function createSeededChildProfile(params: {
     })
     .returning();
 
-  // Seed default Fitzgerald Key Core + Fringe + Quick-Fire AAC tiles
+  // Seed default Fitzgerald Key Core + Fringe + Quick-Fire AAC tiles with static Eve audio paths
   await db.insert(aacTile).values(
-    DEFAULT_AAC_TILES.map((t) => ({
-      id: crypto.randomUUID(),
-      childId,
-      boardKey: t.boardKey,
-      label: t.label,
-      spokenText: t.spokenText,
-      partOfSpeech: t.partOfSpeech,
-      symbolKey: t.symbolKey,
-      targetBoard: t.targetBoard ?? null,
-      position: t.position,
-      isCorePinned: t.isCorePinned ?? false,
-      isHidden: false,
-    }))
+    DEFAULT_AAC_TILES.map((t) => {
+      const audioSpec = getDefaultTileAudioSpec(t.spokenText);
+      return {
+        id: crypto.randomUUID(),
+        childId,
+        boardKey: t.boardKey,
+        label: t.label,
+        spokenText: t.spokenText,
+        spokenTextOverride: audioSpec.spokenTextOverride,
+        partOfSpeech: t.partOfSpeech,
+        symbolKey: t.symbolKey,
+        audioPath: audioSpec.audioPath,
+        targetBoard: t.targetBoard ?? null,
+        position: t.position,
+        isCorePinned: t.isCorePinned ?? false,
+        isHidden: false,
+      };
+    })
   );
 
   // Seed default First-Then board & visual routines

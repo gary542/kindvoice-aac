@@ -1,5 +1,5 @@
 export type SpeechContext = "aac" | "sos" | "calm" | "phonics" | "diary";
-export type VoiceEngineMode = "auto" | "neural" | "device";
+export type VoiceEngineMode = "static" | "device" | "auto";
 
 export interface VoicePersona {
   id: string;
@@ -7,122 +7,73 @@ export interface VoicePersona {
   tagline: string;
   accent: "en-GB" | "en-US";
   gender: "female" | "male";
-  geminiVoiceName: string;
+  elevenLabsVoiceId: string;
   preferredDeviceVoices: string[];
   deviceRate: number;
   devicePitch: number;
-  styleDirective: string;
 }
 
-/**
- * Promoted voice configuration version — updated automatically when a new
- * candidate passes all gates in `npm run eval:voice:promote`.
- */
 export const ACTIVE_VOICE_CONFIG = {
-  version: "iter4-clean-wav-pcm",
-  defaultPersonaId: "warm-uk-gentle",
-  targetWpmRange: [110, 150] as const,
-  maxAllowedLatencyMs: 2800,
-  promotedAt: "2026-12-08",
-  evalSummary: "Iteration 4 — Clean RIFF/C2PA-stripped Gemini Neural TTS + -2.5 dBFS sensory-safe PCM conditioning (97.9/100)",
+  version: "eve-static-mp3-v1",
+  defaultPersonaId: "eve-static-calm",
+  voiceName: "Eve",
+  voiceId: "BZgkqPqms7Kj9ulSkVzn",
+  modelId: "eleven_multilingual_v2",
 };
+
+/**
+ * High-frequency core AAC words pre-warmed at workspace startup so tapped tiles
+ * and composed sentences play instantaneously (< 5 ms) completely offline.
+ */
+export const CORE_STITCH_VOCABULARY: readonly string[] = [
+  "I",
+  "you",
+  "want",
+  "need",
+  "more",
+  "water",
+  "help",
+  "please",
+  "stop",
+  "go",
+  "yes",
+  "no",
+  "eat",
+  "drink",
+  "play",
+  "toilet",
+  "break",
+  "quiet",
+  "tired",
+  "happy",
+  "hurt",
+  "thank you",
+  "all done",
+  "my",
+  "a",
+];
 
 export const VOICE_PERSONAS: VoicePersona[] = [
   {
-    id: "warm-uk-gentle",
-    label: "Shelley / Serena — Warm & Gentle (UK Female)",
-    tagline: "Soft, reassuring British female voice ideal for everyday AAC & calm regulation",
-    accent: "en-GB",
-    gender: "female",
-    geminiVoiceName: "Sulafat",
-    preferredDeviceVoices: [
-      "Serena (Premium)",
-      "Serena (Enhanced)",
-      "Martha (Enhanced)",
-      "Serena",
-      "Martha",
-      "Microsoft Libby Online (Natural)",
-      "Google UK English Female",
-      "Shelley (English (UK))",
-      "Shelley",
-      "Moira",
-    ],
-    deviceRate: 0.88,
-    devicePitch: 1.02,
-    styleDirective:
-      "Speak in a warm, gentle, reassuring British English voice with natural human softness and clear enunciation, as if kindly supporting an 8-year-old child.",
-  },
-  {
-    id: "warm-uk-friendly",
-    label: "Daniel / Oliver — Calm & Friendly (UK Male)",
-    tagline: "Steady, warm British male voice with unhurried clarity",
-    accent: "en-GB",
-    gender: "male",
-    geminiVoiceName: "Puck",
-    preferredDeviceVoices: [
-      "Arthur (Premium)",
-      "Arthur (Enhanced)",
-      "Daniel (Enhanced)",
-      "Oliver (Enhanced)",
-      "Arthur",
-      "Oliver",
-      "Microsoft Ryan Online (Natural)",
-      "Google UK English Male",
-      "Daniel (English (UK))",
-      "Daniel",
-    ],
-    deviceRate: 0.89,
-    devicePitch: 0.96,
-    styleDirective:
-      "Speak in a calm, friendly, warm British English voice with steady comforting pacing and gentle clarity for an 8-year-old child.",
-  },
-  {
-    id: "warm-uk-storyteller",
-    label: "Flo / Kore — Bright Storyteller (UK Female)",
-    tagline: "Clear, lively British female voice great for UK Phonics & Weekend Diary",
-    accent: "en-GB",
-    gender: "female",
-    geminiVoiceName: "Kore",
-    preferredDeviceVoices: [
-      "Kate (Premium)",
-      "Kate (Enhanced)",
-      "Kate",
-      "Microsoft Maisie Online (Natural)",
-      "Microsoft Sonia Online (Natural)",
-      "Flo (English (UK))",
-      "Flo",
-      "Sandy (English (UK))",
-      "Karen",
-      "Google UK English Female",
-    ],
-    deviceRate: 0.93,
-    devicePitch: 1.08,
-    styleDirective:
-      "Speak in a bright, warm, encouraging British English voice with crisp phonics clarity and joyful storytelling warmth for an 8-year-old child.",
-  },
-  {
-    id: "warm-us-gentle",
-    label: "Samantha — Warm & Gentle (US Female)",
-    tagline: "Warm, clear American English female voice for US families",
+    id: "eve-static-calm",
+    label: "Eve — Calm & Clear (Offline Studio Voice)",
+    tagline:
+      "Pre-generated studio ElevenLabs MP3 clips stored locally for instant, zero-API offline AAC speech across every screen",
     accent: "en-US",
     gender: "female",
-    geminiVoiceName: "Aoede",
+    elevenLabsVoiceId: "BZgkqPqms7Kj9ulSkVzn",
     preferredDeviceVoices: [
-      "Ava (Premium)",
-      "Ava (Enhanced)",
-      "Zoe (Premium)",
       "Samantha (Enhanced)",
       "Samantha (English (US))",
       "Samantha",
+      "Ava (Premium)",
+      "Ava (Enhanced)",
+      "Zoe (Premium)",
       "Microsoft Jenny Online (Natural)",
       "Google US English",
-      "Shelley (English (US))",
-      "Flo (English (US))",
     ],
     deviceRate: 0.9,
-    devicePitch: 1.03,
-    styleDirective:
-      "Speak in a warm, gentle, reassuring American English voice with natural human softness and clear enunciation for an 8-year-old child.",
+    devicePitch: 1.02,
   },
 ];
 
@@ -131,80 +82,52 @@ export const CONTEXT_PROSODY: Record<
   {
     rateMultiplier: number;
     pitchOffset: number;
-    neuralStyleAddon: string;
   }
 > = {
-  aac: {
-    rateMultiplier: 1.0,
-    pitchOffset: 0,
-    neuralStyleAddon:
-      "Use natural, conversational everyday phrasing at a comfortable, unhurried pace.",
-  },
-  sos: {
-    rateMultiplier: 0.95,
-    pitchOffset: -0.02,
-    neuralStyleAddon:
-      "Speak clearly, steadily, and calmly without sounding alarmed or rushed, so caregivers immediately understand the child's need.",
-  },
-  calm: {
-    rateMultiplier: 0.86,
-    pitchOffset: -0.03,
-    neuralStyleAddon:
-      "Speak slowly, softly, and soothingly with gentle breathing pauses to help a sensory-overwhelmed child regulate.",
-  },
-  phonics: {
-    rateMultiplier: 0.84,
-    pitchOffset: 0.02,
-    neuralStyleAddon:
-      "Articulate pure British synthetic phonics sounds crisply without adding harsh 'uh' schwa endings, keeping tone warm and encouraging.",
-  },
-  diary: {
-    rateMultiplier: 0.96,
-    pitchOffset: 0.03,
-    neuralStyleAddon:
-      "Speak with warm, proud storytelling inflection as if sharing happy weekend news with a favourite teacher and friends.",
-  },
+  aac: { rateMultiplier: 1.0, pitchOffset: 0 },
+  sos: { rateMultiplier: 0.98, pitchOffset: 0 },
+  calm: { rateMultiplier: 0.94, pitchOffset: 0 },
+  phonics: { rateMultiplier: 0.92, pitchOffset: 0 },
+  diary: { rateMultiplier: 0.98, pitchOffset: 0 },
 };
 
 /**
- * Pure UK Synthetic Phonics pronunciation map: prevents TTS engines from
- * reading single graphemes as letter names ("ess", "see", "ay") or adding
- * harsh schwa ("buh", "tuh"). Refined iteratively via the Voice Eval Loop.
+ * Clean UK Phonics pronunciation map for Elkonin Sound Boxes & Symbol Keyboard keys.
  */
 export const PURE_PHONICS_PRONUNCIATION: Record<string, string> = {
-  s: "sss",
-  a: "ah",
+  s: "s",
+  a: "a",
   t: "t",
   p: "p",
-  i: "ih",
-  n: "nnn",
-  m: "mmm",
+  i: "i",
+  n: "n",
+  m: "m",
   d: "d",
   g: "g",
-  o: "aw",
-  c: "k",
+  o: "o",
+  c: "c",
   k: "k",
-  e: "eh",
-  u: "uh",
-  r: "rrr",
-  h: "hhh",
+  e: "e",
+  u: "u",
+  r: "r",
+  h: "h",
   b: "b",
-  f: "fff",
-  l: "lll",
+  f: "f",
+  l: "l",
   sh: "shhh",
   ch: "ch",
-  th: "thh",
-  ng: "nnnng",
+  th: "th",
+  ng: "ng",
   ai: "ay",
-  ee: "eee",
+  ee: "ee",
   igh: "eye",
   oa: "oh",
-  oo: "ooo",
+  oo: "oo",
   ar: "ar",
   or: "or",
   ow: "ow",
   ay: "ay",
-  ea: "eee",
+  ea: "ee",
   ou: "ow",
   ie: "eye",
   ck: "k",
@@ -218,9 +141,105 @@ export function getPersonaById(id?: string | null): VoicePersona {
   );
 }
 
+export function resolveEffectiveLocale(
+  personaId?: string | null,
+  locale?: string | null,
+  voiceName?: string | null
+): "en-GB" | "en-US" {
+  if (voiceName && voiceName.trim()) {
+    return locale === "en-US" ? "en-US" : "en-GB";
+  }
+  const persona = getPersonaById(personaId);
+  return persona.accent;
+}
+
+export function isPurePhonicsGrapheme(rawText: string): boolean {
+  const trimmed = rawText.trim().replace(/\s+/g, " ");
+  if (!trimmed || trimmed.includes(" ")) return false;
+  return Boolean(PURE_PHONICS_PRONUNCIATION[trimmed.toLowerCase()]);
+}
+
+export function resolveTtsCacheContext(
+  context: SpeechContext = "aac",
+  rawText?: string
+): "aac" | "phonics" {
+  if (context === "phonics") {
+    if (rawText === undefined || isPurePhonicsGrapheme(rawText)) {
+      return "phonics";
+    }
+    return "aac";
+  }
+  return "aac";
+}
+
+export function buildSpeechCacheKey(
+  rawText: string,
+  personaId?: string | null,
+  context: SpeechContext = "aac",
+  locale?: string | null
+): string {
+  const persona = getPersonaById(personaId);
+  const effectiveLocale =
+    persona.accent ?? (locale === "en-US" ? "en-US" : "en-GB");
+  const canonicalContext = resolveTtsCacheContext(context, rawText);
+  const prepared = prepareSpeechText(rawText, context);
+  return `${ACTIVE_VOICE_CONFIG.version}|${persona.id}|${canonicalContext}|${effectiveLocale}|${prepared.toLowerCase()}`;
+}
+
+export interface ChildVoiceProfile {
+  voiceLocale?: string | null;
+  voiceName?: string | null;
+  voiceEngine?: string | null;
+  voicePersona?: string | null;
+  voiceRate?: number | null;
+  voicePitch?: number | null;
+}
+
+export function buildChildSpeechOptions(
+  child: ChildVoiceProfile,
+  context: SpeechContext = "aac"
+): {
+  locale: "en-GB" | "en-US";
+  voiceName: string | null;
+  voiceEngine: VoiceEngineMode;
+  voicePersona: string;
+  context: SpeechContext;
+  rate: number;
+  pitch: number;
+} {
+  const persona = getPersonaById(ACTIVE_VOICE_CONFIG.defaultPersonaId);
+  return {
+    locale: persona.accent,
+    voiceName: null,
+    voiceEngine: "static",
+    voicePersona: persona.id,
+    context,
+    rate:
+      typeof child.voiceRate === "number" && Number.isFinite(child.voiceRate)
+        ? child.voiceRate
+        : persona.deviceRate,
+    pitch:
+      typeof child.voicePitch === "number" && Number.isFinite(child.voicePitch)
+        ? child.voicePitch
+        : persona.devicePitch,
+  };
+}
+
+const PRESERVE_ACRONYMS = new Set([
+  "SOS",
+  "AAC",
+  "UK",
+  "US",
+  "NHS",
+  "SLT",
+  "PECS",
+  "LAMP",
+  "TV",
+]);
+
 /**
- * Normalizes text for natural, calm prosody and pure-phonics accuracy before
- * synthesis (used consistently by both Neural TTS and Device Web Speech).
+ * Normalizes fallback text for clean Web Speech API pronunciation when a static
+ * clip is unavailable (e.g. parent-typed freeform text). Strictly idempotent.
  */
 export function prepareSpeechText(
   rawText: string,
@@ -229,48 +248,40 @@ export function prepareSpeechText(
   const trimmed = rawText.trim().replace(/\s+/g, " ");
   if (!trimmed) return "";
 
-  if (context === "phonics") {
-    const lower = trimmed.toLowerCase();
-    // Single isolated grapheme or digraph tap
-    if (PURE_PHONICS_PRONUNCIATION[lower]) {
-      return PURE_PHONICS_PRONUNCIATION[lower];
-    }
+  if (context === "phonics" && isPurePhonicsGrapheme(trimmed)) {
+    return PURE_PHONICS_PRONUNCIATION[trimmed.toLowerCase()];
   }
 
-  // Convert visual ellipses into soft natural commas/pauses without robotic full-stop drops
   let shaped = trimmed
     .replace(/…/g, ", ")
     .replace(/\.\.\./g, ", ")
     .replace(/\s+—\s+/g, ", ")
     .replace(/\s+-\s+/g, ", ")
+    .replace(/\s+,/g, ",")
     .replace(/,\s*,+/g, ", ")
+    .replace(/\s+/g, " ")
     .trim();
 
-  if (context === "calm" && !/[.!?]$/.test(shaped)) {
-    shaped = `${shaped}.`;
+  if (!shaped) return "";
+
+  if (/^[A-Za-z]$/.test(shaped)) {
+    if (shaped === "I" || shaped === "i") {
+      return "I.";
+    }
+    return shaped.toLowerCase();
   }
 
-  return shaped;
-}
+  shaped = shaped.replace(/\b[A-Z]{2,}(?:['\u2019][A-Z]+)?\b/g, (word) => {
+    if (PRESERVE_ACRONYMS.has(word)) return word;
+    return word.toLowerCase();
+  });
 
-/**
- * Build the official Gemini TTS director-delimited prompt using `#### TRANSCRIPT`
- * so style notes steer tone/accent cleanly without ever being read aloud.
- */
-export function buildNeuralTtsPrompt(
-  text: string,
-  persona: VoicePersona,
-  context: SpeechContext
-): string {
-  const ctx = CONTEXT_PROSODY[context] ?? CONTEXT_PROSODY.aac;
-  const prepared = prepareSpeechText(text, context);
-  const accentLabel =
-    persona.accent === "en-GB" ? "warm British English (UK)" : "warm American English (US)";
-  return [
-    `Audio Profile: ${accentLabel} ${persona.gender} voice (${persona.label}).`,
-    `Director's Notes: ${persona.styleDirective} ${ctx.neuralStyleAddon}`,
-    "",
-    "#### TRANSCRIPT",
-    prepared,
-  ].join("\n");
+  shaped = shaped
+    .replace(/(^|[\s"'(\[])i(?=[\s.,!?;:"')\]-]|$)/g, "$1I")
+    .replace(
+      /(^|[\s"'(\[])i(['\u2019](?:m|ve|ll|d))(?=[\s.,!?;:"')\]-]|$)/gi,
+      (_, pre: string, suf: string) => `${pre}I${suf.toLowerCase()}`
+    );
+
+  return shaped;
 }

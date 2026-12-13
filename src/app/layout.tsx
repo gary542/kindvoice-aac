@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Lexend, Fredoka } from "next/font/google";
+import { ServiceWorkerRegister } from "@/components/ServiceWorkerRegister";
 import "./globals.css";
 
 const lexend = Lexend({
@@ -44,6 +45,7 @@ export default function RootLayout({
   return (
     <html lang="en-GB" className={`${lexend.variable} ${fredoka.variable}`}>
       <body className="font-sans antialiased bg-[var(--kv-bg)] text-[var(--kv-ink)] selection:bg-[#1F6F78]/20">
+        <ServiceWorkerRegister />
         {children}
       </body>
     </html>

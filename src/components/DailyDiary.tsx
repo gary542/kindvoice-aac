@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   BookHeart,
   Calendar,
@@ -12,18 +12,29 @@ import {
   Smile,
   Sparkles,
   Star,
+  Trash2,
   Volume2,
   X,
 } from "lucide-react";
 import type { ChildProfileRow, DiaryEntryRow } from "@/db/schema";
 import { AacSymbol } from "@/components/AacSymbol";
-import { playEnvironmentalSynth, speakText, speakTileAudio } from "@/lib/speech";
+import { ParentDiaryEditor } from "@/components/ParentDiaryEditor";
+import {
+  buildChildSpeechOptions,
+  playEnvironmentalSynth,
+  speakText,
+  speakTileAudio,
+} from "@/lib/speech";
+import { prewarmPhrases } from "@/lib/speech-prewarm";
 
 interface DailyDiaryProps {
   child: ChildProfileRow;
   entries: DiaryEntryRow[];
+  editMode?: boolean;
   onOpenParentDiary: () => void;
   onToggleFavorite: (entry: DiaryEntryRow) => Promise<void>;
+  onDeleteDiaryEntry?: (entryId: string) => Promise<void>;
+  onRefresh?: () => Promise<void>;
   onLogEvent: (
     eventType: "diary",
     summary: string,
@@ -101,28 +112,51 @@ function formatFriendlyDate(isoDate: string): string {
 export function DailyDiary({
   child,
   entries,
+  editMode = false,
   onOpenParentDiary,
   onToggleFavorite,
+  onDeleteDiaryEntry,
+  onRefresh,
   onLogEvent,
 }: DailyDiaryProps) {
   const [filter, setFilter] = useState<string>("all");
   const [showTellEntry, setShowTellEntry] = useState<DiaryEntryRow | null>(null);
 
-  const speechOpts = {
-    locale: child.voiceLocale,
-    voiceName: child.voiceName,
-    voiceEngine: child.voiceEngine,
-    voicePersona: child.voicePersona,
-    context: "diary" as const,
-    rate: child.voiceRate,
-    pitch: child.voicePitch,
-  };
+  const speechOpts = useMemo(
+    () => buildChildSpeechOptions(child, "diary"),
+    [
+      child.voiceLocale,
+      child.voiceName,
+      child.voiceEngine,
+      child.voicePersona,
+      child.voiceRate,
+      child.voicePitch,
+    ]
+  );
 
   const filteredEntries = useMemo(() => {
     if (filter === "all") return entries;
     if (filter === "favorites") return entries.filter((e) => e.isFavorite);
     return entries.filter((e) => e.category === filter);
   }, [entries, filter]);
+
+  // Pre-warm visible diary story cards for instant tap-to-hear storytelling
+  useEffect(() => {
+    const controller = new AbortController();
+    const items = filteredEntries
+      .filter((e) => !e.audioPathname)
+      .slice(0, 6)
+      .map((entry) => ({
+        text: `${formatFriendlyDate(entry.entryDate)}. ${entry.title}. ${entry.storyText}`,
+        context: "diary" as const,
+      }));
+    void prewarmPhrases(items, speechOpts, {
+      concurrency: 2,
+      synthesizeMissing: 2,
+      signal: controller.signal,
+    });
+    return () => controller.abort();
+  }, [filteredEntries, speechOpts]);
 
   function handleReadEntry(entry: DiaryEntryRow) {
     const dayLabel = formatFriendlyDate(entry.entryDate);
@@ -206,6 +240,18 @@ export function DailyDiary({
           })}
         </div>
       </section>
+
+      {/* ── Inline Parent Diary Editor when Edit Mode is Active ── */}
+      {editMode && onRefresh && (
+        <section className="no-print rounded-2xl border-2 border-[var(--kv-brand)] bg-[var(--kv-surface)] p-4 sm:p-5">
+          <ParentDiaryEditor
+            activeChild={child}
+            entries={entries}
+            onRefresh={onRefresh}
+            onFlashStatus={() => {}}
+          />
+        </section>
+      )}
 
       {/* ── Print Header (only shown on printed Weekend News sheet) ── */}
       <div className="hidden print-only border-b-2 border-[#1F6F78] pb-3 mb-4">
@@ -296,20 +342,35 @@ export function DailyDiary({
                       <h3 className="font-[family-name:var(--font-display)] text-xl sm:text-2xl font-bold text-[var(--kv-ink)] leading-tight">
                         {entry.title}
                       </h3>
-                      <button
-                        type="button"
-                        onClick={() => onToggleFavorite(entry)}
-                        aria-label="Toggle favourite memory"
-                        className="no-print rounded-xl border border-[var(--kv-border)] p-2 hover:bg-amber-50 cursor-pointer shrink-0"
-                      >
-                        <Star
-                          className={`w-5 h-5 ${
-                            entry.isFavorite
-                              ? "fill-amber-400 text-amber-500"
-                              : "text-[var(--kv-ink-muted)]"
-                          }`}
-                        />
-                      </button>
+                      <div className="no-print flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => onToggleFavorite(entry)}
+                          aria-label="Toggle favourite memory"
+                          className="rounded-xl border border-[var(--kv-border)] p-2 hover:bg-amber-50 cursor-pointer"
+                        >
+                          <Star
+                            className={`w-5 h-5 ${
+                              entry.isFavorite
+                                ? "fill-amber-400 text-amber-500"
+                                : "text-[var(--kv-ink-muted)]"
+                            }`}
+                          />
+                        </button>
+                        {editMode && onDeleteDiaryEntry && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (!window.confirm(`Delete diary memory "${entry.title}"?`)) return;
+                              await onDeleteDiaryEntry(entry.id);
+                            }}
+                            aria-label={`Delete ${entry.title}`}
+                            className="rounded-xl border border-red-200 bg-red-50 p-2 text-red-700 hover:bg-red-100 cursor-pointer"
+                          >
+                            <Trash2 className="w-5 h-5" />
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     <div className="mt-2 flex items-center gap-2">

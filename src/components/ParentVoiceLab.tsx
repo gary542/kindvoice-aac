@@ -11,9 +11,12 @@ import {
 import {
   describePersonaDeviceVoice,
   getAvailableVoices,
-  setNeuralAvailable as syncNeuralAvailability,
+  resetSpeechSession,
   speakText,
+  unlockAudioContext,
 } from "@/lib/speech";
+import { STATIC_AUDIO_CLIP_COUNT } from "@/lib/static-audio";
+import { prefetchPhrase } from "@/lib/speech-prewarm";
 
 interface ParentVoiceLabProps {
   activeChild: ChildProfileRow;
@@ -85,11 +88,10 @@ export function ParentVoiceLab({
   onPromotePersona,
   onFlashStatus,
 }: ParentVoiceLabProps) {
-  const [neuralAvailable, setNeuralAvailable] = useState<boolean | null>(null);
   const [promptIdx, setPromptIdx] = useState(0);
   const [pair, setPair] = useState<[string, string]>(() => [
-    "warm-uk-gentle",
-    "warm-uk-friendly",
+    "eve-static-calm",
+    "eve-static-calm",
   ]);
   const [revealed, setRevealed] = useState(false);
   const [warmthNote, setWarmthNote] = useState("");
@@ -99,16 +101,7 @@ export function ParentVoiceLab({
   const [, setVoicesTick] = useState(0);
 
   const loadLabData = useCallback(async () => {
-    const [ttsRes, evalRes] = await Promise.all([
-      fetch("/api/tts", { cache: "no-store" }),
-      fetch("/api/voice-eval", { cache: "no-store" }),
-    ]);
-    if (ttsRes.ok) {
-      const tts = await ttsRes.json();
-      const avail = Boolean(tts.neuralAvailable);
-      setNeuralAvailable(avail);
-      syncNeuralAvailability(avail);
-    }
+    const evalRes = await fetch("/api/voice-eval", { cache: "no-store" });
     if (evalRes.ok) {
       const ev = await evalRes.json();
       setTotalVotes(ev.totalVotes ?? 0);
@@ -123,20 +116,36 @@ export function ParentVoiceLab({
       setVoicesTick((n) => n + 1);
     };
     bump();
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+    const hasSynth =
+      typeof window !== "undefined" && "speechSynthesis" in window;
+    if (hasSynth) {
       window.speechSynthesis.addEventListener("voiceschanged", bump);
-      return () =>
-        window.speechSynthesis.removeEventListener("voiceschanged", bump);
     }
+    return () => {
+      if (hasSynth) {
+        window.speechSynthesis.removeEventListener("voiceschanged", bump);
+      }
+      // Clear any audition voice locks when leaving Voice Lab so Child Mode starts clean
+      resetSpeechSession();
+    };
   }, [loadLabData]);
 
   const currentPrompt = EVAL_PROMPTS[promptIdx % EVAL_PROMPTS.length];
 
+  // Pre-warm active prompt static audio so playback is instantaneous
+  useEffect(() => {
+    void prefetchPhrase(currentPrompt.text, {
+      context: currentPrompt.context,
+    });
+  }, [currentPrompt]);
+
   function playCandidate(personaId: string) {
+    unlockAudioContext();
     const persona = getPersonaById(personaId);
     speakText(currentPrompt.text, {
       locale: persona.accent,
-      voiceEngine: neuralAvailable ? "neural" : activeChild.voiceEngine,
+      voiceName: null,
+      voiceEngine: "static",
       voicePersona: persona.id,
       context: currentPrompt.context,
       rate: persona.deviceRate,
@@ -190,31 +199,10 @@ export function ParentVoiceLab({
               Listen to Voice A and Voice B without labels, then pick whichever sounds calmer and warmer for {activeChild.name}. Every vote feeds the voice improvement loop.
             </p>
           </div>
-          <span
-            className={`rounded-full px-3 py-1 text-xs font-bold ${
-              neuralAvailable
-                ? "bg-[#DCFCE7] text-[#14532D]"
-                : "bg-amber-100 text-amber-900"
-            }`}
-          >
-            {neuralAvailable === null
-              ? "Checking engine…"
-              : neuralAvailable
-              ? "Neural Gemini TTS Active"
-              : "Enhanced Device Voices Active"}
+          <span className="rounded-full px-3 py-1 text-xs font-bold bg-[#DCFCE7] text-[#14532D]">
+            Eve Static Offline Audio ({STATIC_AUDIO_CLIP_COUNT} clips)
           </span>
         </div>
-
-        {neuralAvailable === false && (
-          <div className="rounded-xl border border-amber-300 bg-amber-50 text-amber-950 p-3 text-xs leading-relaxed">
-            <strong>Want studio-warm neural UK voices?</strong> Add a free{" "}
-            <code>GEMINI_API_KEY</code> from Google AI Studio to your Vercel
-            environment variables — KindVoice will automatically synthesize with
-            Gemini 3.8 Flash TTS and permanently cache repeated tiles in Vercel
-            Blob. Right now you’re testing our upgraded prosody-tuned device
-            voices.
-          </div>
-        )}
 
         {/* Prompt Picker */}
         <div className="flex items-center gap-2 overflow-x-auto pb-1">
@@ -376,13 +364,11 @@ export function ParentVoiceLab({
                     <p className="text-xs text-[var(--kv-ink-muted)]">
                       {persona.tagline}
                     </p>
-                    {!neuralAvailable && (
-                      <p className="text-[11px] font-medium text-[var(--kv-brand-dark)] mt-1">
-                        Playing via:{" "}
-                        {describePersonaDeviceVoice(persona.id) ??
-                          "Loading browser voices…"}
-                      </p>
-                    )}
+                    <p className="text-[11px] font-medium text-[var(--kv-brand-dark)] mt-1">
+                      Offline MP3 library active • Fallback:{" "}
+                      {describePersonaDeviceVoice(persona.id) ??
+                        "Browser speech synthesis"}
+                    </p>
                   </div>
                   {stat && (
                     <span className="rounded-full bg-[var(--kv-surface)] border border-[var(--kv-border)] px-2.5 py-0.5 text-xs font-bold text-[var(--kv-brand)] shrink-0">

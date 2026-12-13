@@ -18,7 +18,7 @@ const createScheduleSchema = z.object({
   childId: z.string().min(1),
   title: z.string().min(1).max(80),
   kind: z.enum(["first-then", "schedule"]).default("schedule"),
-  stepsJson: z.array(stepSchema).min(1).max(20),
+  stepsJson: z.array(stepSchema).min(0).max(30),
   isActive: z.boolean().optional(),
 });
 
@@ -26,7 +26,7 @@ const updateScheduleSchema = z.object({
   id: z.string().min(1),
   childId: z.string().min(1),
   title: z.string().min(1).max(80).optional(),
-  stepsJson: z.array(stepSchema).min(1).max(20).optional(),
+  stepsJson: z.array(stepSchema).min(0).max(30).optional(),
   isActive: z.boolean().optional(),
 });
 

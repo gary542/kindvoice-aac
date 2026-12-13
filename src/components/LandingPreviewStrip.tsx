@@ -1,9 +1,26 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Trash2, Volume2 } from "lucide-react";
 import { AacSymbol } from "@/components/AacSymbol";
-import { speakText } from "@/lib/speech";
+import {
+  buildChildSpeechOptions,
+  initSpeechEngine,
+  speakText,
+  unlockAudioContext,
+} from "@/lib/speech";
+import { ACTIVE_VOICE_CONFIG } from "@/lib/voice-config";
+import { prefetchPhrase, prewarmPhrases } from "@/lib/speech-prewarm";
+
+const DEMO_SPEECH_OPTS = buildChildSpeechOptions(
+  {
+    voiceLocale: "en-US",
+    voiceName: null,
+    voiceEngine: "static",
+    voicePersona: ACTIVE_VOICE_CONFIG.defaultPersonaId,
+  },
+  "aac"
+);
 
 const DEMO_TILES = [
   { label: "I", spoken: "I", symbol: "me", bg: "#FEF6D8", border: "#D99B16", text: "#3B2B04" },
@@ -19,14 +36,34 @@ const DEMO_TILES = [
 export function LandingPreviewStrip() {
   const [words, setWords] = useState<string[]>(["I", "want", "a quiet break"]);
 
-  function tapTile(tile: (typeof DEMO_TILES)[number]) {
-    speakText(tile.spoken, {
-      locale: "en-GB",
-      voiceEngine: "auto",
-      voicePersona: "warm-uk-gentle",
-      context: "aac",
-      rate: 0.9,
+  useEffect(() => {
+    const controller = new AbortController();
+    void initSpeechEngine().then(() => {
+      if (controller.signal.aborted) return;
+      void prewarmPhrases(
+        [
+          ...DEMO_TILES.map((t) => ({ text: t.spoken, context: "aac" as const })),
+          { text: "I want a quiet break", context: "aac" as const },
+        ],
+        DEMO_SPEECH_OPTS,
+        { concurrency: 3, synthesizeMissing: 4, signal: controller.signal }
+      );
     });
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    if (words.length < 2) return;
+    const phrase = words.join(" ");
+    const timer = setTimeout(() => {
+      void prefetchPhrase(phrase, DEMO_SPEECH_OPTS);
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [words]);
+
+  function tapTile(tile: (typeof DEMO_TILES)[number]) {
+    unlockAudioContext();
+    speakText(tile.spoken, DEMO_SPEECH_OPTS);
     setWords((prev) => [...prev.slice(-5), tile.spoken]);
   }
 
@@ -34,7 +71,7 @@ export function LandingPreviewStrip() {
     <div className="rounded-3xl border-2 border-[var(--kv-border)] bg-[var(--kv-surface)] p-4 sm:p-5 shadow-sm">
       <div className="flex items-center justify-between gap-2 mb-3">
         <span className="text-xs font-semibold text-[var(--kv-ink-muted)]">
-          Try tapping a tile — live UK English voice preview
+          Try tapping a tile — instant offline Eve voice preview
         </span>
         <span className="text-xs font-semibold text-[var(--kv-brand)]">
           Fitzgerald Key colour coding
@@ -62,15 +99,10 @@ export function LandingPreviewStrip() {
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
-            onClick={() =>
-              speakText(words.join(" "), {
-                locale: "en-GB",
-                voiceEngine: "auto",
-                voicePersona: "warm-uk-gentle",
-                context: "aac",
-                rate: 0.9,
-              })
-            }
+            onClick={() => {
+              unlockAudioContext();
+              speakText(words.join(" "), DEMO_SPEECH_OPTS);
+            }}
             disabled={words.length === 0}
             className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--kv-brand)] hover:bg-[var(--kv-brand-dark)] disabled:opacity-40 text-white px-3.5 py-2 text-sm font-semibold cursor-pointer"
           >

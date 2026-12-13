@@ -13,8 +13,11 @@ It synthesises the strongest clinical features from leading communication tools 
 | Created | `src/lib/auth.ts`, `src/lib/auth-client.ts`, `src/proxy.ts`, `src/app/api/auth/[...all]/route.ts` | Self-hosted Better Auth (email/password + signed cookie cache) and Next.js 16 `proxy.ts` session gate |
 | Created | `src/lib/child-seed.ts`, `src/data/aac-defaults.ts`, `src/data/phonics-uk.ts` | Clinical seed datasets: 96 Fitzgerald Key AAC tiles across 8 boards, WordPower smart next-word predictions, First–Then & visual schedules, and UK Synthetic Phonics Phases 1–5 |
 | Created | `src/app/api/{workspace,children,tiles,schedules,phonics,logs,media,diary,tts,voice-eval}/route.ts` | Authenticated, Zod-validated, parent-ownership-checked REST endpoints, permanently cached Gemini Neural TTS route, Parent Blind A/B Voice Lab API, and private Vercel Blob streaming media proxy |
-| Created | `src/lib/voice-config.ts`, `src/components/ParentVoiceLab.tsx`, `evals/voice/{dataset.json,candidates.json,acoustic-metrics.ts,judge.ts,run-eval.ts}` | Warm UK/US voice personas, pure-phonics pronunciation & prosody preprocessor, Parent Hub Blind A/B Voice Lab, and automated multi-iteration Voice Eval Improvement Loop (`npm run eval:voice:promote`) |
-| Created | `src/lib/speech.ts`, `src/components/AacSymbol.tsx` | Hybrid cached Neural TTS + Browser Cache API + 950 ms latency guard + ranked OS voice fallback, custom parent voice-clip playback, sensory-safe Web Audio synth, and 70+ AAC pictograms |
+| Updated | `src/db/schema.ts`, `src/lib/child-seed.ts`, `src/app/api/tiles/route.ts` | Added nullable `spoken_text_override` and `audio_path` columns to `aac_tile` plus `static_audio_clip` table in Neon Postgres so every static MP3 clip is tracked once in DB and seeded automatically for new children |
+| Created | `src/data/static-audio-catalog.ts`, `src/data/static-audio-manifest.ts`, `scripts/generate-static-audio.ts`, `public/audio/*.mp3`, `public/audio/manifest.json` | Complete 504-clip catalog (every AAC tile, letter, syllable/digraph/blend, phonics card/word/prompt, SOS, Calm Zone, Body/Pain map, Visual Schedule, Diary & Landing phrase) with phonetic overrides and resumable ElevenLabs (`Eve` / `BZgkqPqms7Kj9ulSkVzn` / `eleven_multilingual_v2` / `mp3_44100_64`) generator supporting `--force <id>` and `--verify-only` |
+| Refactored | `src/lib/speech.ts`, `src/lib/static-audio.ts`, `src/lib/speech-prewarm.ts`, `src/lib/voice-config.ts`, `src/components/TalkBoard.tsx`, `src/components/ParentHub.tsx`, `src/components/ParentVoiceLab.tsx`, `src/components/LandingPreviewStrip.tsx` | Replaced live Gemini TTS with a zero-API-call client-side Web Audio + pooled `HTMLAudioElement` static player featuring stop-before-play, mobile `AudioContext` unlock, multi-word sentence stitching, and quiet `window.speechSynthesis` fallback; removed `@google/genai`, `src/app/api/tts/**`, `src/lib/tts-server.ts`, and `src/lib/audio-pcm.ts` |
+| Created | `public/sw.js`, `src/components/ServiceWorkerRegister.tsx`, `src/app/layout.tsx`, `next.config.ts` | Offline PWA Service Worker with cache-first `/audio/*` strategy, background precaching of `/audio/manifest.json`, and immutable `Cache-Control` headers for `/audio/*.mp3` |
+| Created | `tests/speech/static-audio-player.test.ts` | Automated test suite verifying phonetic overrides, zero `/api/tts` calls, stop-before-play on rapid taps, mobile gesture `AudioContext` unlock, multi-word sentence stitching, and quiet `speechSynthesis` fallback |
 | Created | `src/components/TalkBoard.tsx` | Sentence strip builder, smart next-word prediction bar, Fitzgerald Key colour coding, LAMP consistent core spots, tap-dwell double-tap guard, and single-switch auto-scanning |
 | Created | `src/components/CalmPainToolkit.tsx`, `src/components/RoutineBoard.tsx` | Zones of Regulation check-in, guided breathing bubble, interactive Body Pain Map, First–Then board, visual schedules, and calm shrinking waiting timer |
 | Created | `src/components/PhonicsStudio.tsx` | Non-verbal UK Phonics Phases 1–5 studio: environmental sounds, pure phoneme & fused digraph cards, interactive Elkonin sound boxes, errorless receptive matching, and Avaz-style picture-to-text symbol keyboard |
@@ -141,47 +144,32 @@ flowchart TD
     E -- Print --> I["Render clean Weekend News handout"]
 ```
 
-### Process G: Warm Natural Voice Engine & Eval Improvement Loop
-- **Role:** Delivers warm, reassuring, context-steered UK/US English speech (`aac`, `sos`, `calm`, `phonics`, `diary`) with `< 25 ms` repeat latency, zero offline disruption, and an automated + parent-in-the-loop eval harness that prevents robotic or mispronounced phonics regressions.
-- **Inputs & Triggers:** Child Mode speech calls (`speakText` with `context` + `voicePersona`), Parent Hub **Voice Lab (A/B)** votes (`POST /api/voice-eval`), or CLI benchmark runs (`npm run eval:voice:promote`).
-- **Step-by-Step Mechanics:** `prepareSpeechText()` shapes isolated phonics graphemes into schwa-free pure sounds and softens pauses. `speakText()` checks in-memory URL cache → Browser Cache API → `/api/tts` (which checks permanent Vercel Blob cache before synthesizing via Gemini 3.8 Flash TTS with 24 kHz PCM-to-WAV wrapping) while racing against a 950 ms AAC safety timer that falls back seamlessly to our ranked OS voice scorer (`Premium` > `Enhanced` > `Natural`). In parallel, `evals/voice/run-eval.ts` evaluates candidates across 24 clinical prompts using `ffmpeg` acoustic DSP (WPM, warmth ratio, clipping-free loudness safety), optional Gemini multimodal SLT audio judging, and Neon `voice_eval_rating` parent votes, promoting passing winners into `src/lib/voice-config.ts`.
-- **Outputs & Handoffs:** Promoted `ACTIVE_VOICE_CONFIG` (`iter2-warm-calibrated`: **97.9/100**, +17.4 pts vs baseline), permanently cached WAV files in Vercel Blob + browser Cache API, and leaderboard reports in `evals/voice/reports/latest.md`.
+### Process G: Static Pre-Generated ElevenLabs Audio Pipeline & Offline Playback Engine (`scripts/generate-static-audio.ts`, `src/data/static-audio-catalog.ts`, `src/lib/static-audio.ts`, `src/lib/speech.ts`, `public/sw.js`)
+- **Role:** Eliminates live TTS API latency, rate limits, and runtime variability by serving 504 pre-generated **Eve** (`BZgkqPqms7Kj9ulSkVzn`, `eleven_multilingual_v2`, `mp3_44100_64`) static MP3 clips from `/public/audio/` with 100% offline Service Worker caching and zero runtime API calls.
+- **Inputs & Triggers:**
+  - *Build-time / Dev:* `npm run audio:generate` (resumable, idempotent, supports `--force <id>` and `--verify-only`) using local-only `ELEVENLABS_API_KEY` from gitignored `.env.local`.
+  - *Runtime:* Child tile tap (`tile.audioPath`), composed sentence **Speak** (`speakTileSequence`), Phonics Soundboard / Elkonin / Keyboard tap, SOS / Calm / Body Pain Map / Routine / Diary tap, and Service Worker install/fetch events.
+- **Step-by-Step Mechanics:**
+  1. **Database & Catalog Sync (`static-audio-catalog.ts`, `generate-static-audio.ts`):** Normalizes every AAC tile, letter, syllable/digraph/blend, phonics card/word/prompt, SOS card, Calm Zone, Body/Pain map phrase, Visual Schedule step, and Diary phrase with phonetic overrides (`"watch TV"` -> `"Watch T. V."`, `"st"` -> `"sst."`, `"dr"` -> `"druh."`, trailing `.` on single words). Generates missing MP3s to `/public/audio/<sanitized_id>.mp3`, upserts all 504 rows in Neon `static_audio_clip`, stamps `audio_path` + `spoken_text_override` across all 1,824 `aac_tile` rows, and writes `src/data/static-audio-manifest.ts` + `public/audio/manifest.json`.
+  2. **Zero-API Client Playback (`speech.ts`, `static-audio.ts`, `speech-prewarm.ts`):** Every tap unlocks/resumes the shared `AudioContext`, increments `speechGeneration`, and immediately halts any prior `AudioBufferSourceNode`, `HTMLAudioElement`, or `speechSynthesis` utterance (**stop-before-play**). Plays custom parent recordings (`audioPathname`) first if present, then static MP3 via L1 decoded `AudioBuffer` cache / Browser Cache API / `/audio/*.mp3` (with pooled `HTMLAudioElement` fallback), stitches multi-word TalkBoard tile sequences seamlessly via Web Audio, and falls back quietly to `window.speechSynthesis` only if a clip is missing or fails to load.
+  3. **Offline Tablet Caching (`public/sw.js`, `ServiceWorkerRegister.tsx`, `next.config.ts`):** Service Worker background-precaches `/audio/manifest.json` in polite batches and serves `/audio/*` cache-first with immutable 1-year `Cache-Control` headers.
+- **Outputs & Handoffs:** Instant, deterministic offline Eve voice playback across all screens and verified 1:1 DB-to-MP3 integrity (`npm run audio:verify`).
 
 ```mermaid
 flowchart TD
-    A["Child taps tile / Phonics / Diary"] --> B["prepareSpeechText(text, context)"]
-    B --> C{"In-Memory or Browser Cache hit?"}
-    C -- Yes --> D["Play cached WAV in <20ms"]
-    C -- No --> E["Race /api/tts vs 950ms AAC safety timer"]
-    E -- "Blob HIT or Gemini TTS <950ms" --> F["Cache in Browser + Blob & play WAV"]
-    E -- "503 / Offline / >950ms" --> G["Speak via Ranked Enhanced Device Voice"]
-    H["evals/voice/run-eval.ts + Parent Blind A/B Votes"] --> I["Measure Warmth, Safety, Phonics Purity, WPM"]
-    I -- "Passes Gates" --> J["Promote Winner -> src/lib/voice-config.ts"]
-```
-
-### Process G: Warm Neural Voice Engine, RIFF/C2PA Sanitizer & Voice Eval Loop (`src/lib/audio-pcm.ts`, `src/app/api/tts/route.ts`, `src/lib/voice-config.ts`, `src/lib/speech.ts`, `evals/voice/`)
-1. **Context-Steered Personas:** Four distinct personas (`warm-uk-gentle` / `Sulafat`, `warm-uk-friendly` / `Puck`, `warm-uk-storyteller` / `Kore`, `warm-us-gentle` / `Aoede`) with Google's official `#### TRANSCRIPT` director prompt delimiter so style instructions steer tone without ever being spoken aloud, plus ranked gender- and accent-matched OS device fallback voices.
-2. **RIFF/C2PA Chunk Extraction & Sensory-Safe PCM Conditioning (`audio-pcm.ts`):**
-   - `gemini-3.8-flash-tts` returns a full RIFF/WAVE container with an appended ~7.7 KB `C2PA` metadata chunk after the `data` chunk, while `gemini-2.5-flash-preview-tts` returns raw 24 kHz 16-bit mono PCM.
-   - `normalizeGeminiAudioToWav()` parses RIFF subchunks properly to extract **only** the `data` PCM payload (eliminating the C2PA "out-of-tune radio" trailing static burst), trims excess silence, caps peak amplitude at `-2.5 dBFS` (`24500/32768`, 0 digital clipping), applies smooth cosine fade-in (`10 ms`) & fade-out (`25 ms`) ramps, and wraps in a single clean 44-byte WAV header.
-3. **3-Tier Offline & Serverless Caching:** In-memory object URL (`< 5 ms`) → Browser Cache API (offline tablet playback + automatic legacy bucket pruning) → Private Vercel Blob (`tts-cache/iter4-clean-wav-pcm/...`) persisted reliably via Next.js `after()` so the serverless function never terminates mid-write, with automatic zero-quota in-place healing of legacy `iter3` cached clips.
-4. **Voice Eval Loop (`evals/voice/`):** 24 clinical AAC/SOS/Calm/Phonics/Diary prompts scored on acoustic warmth, pacing, loudness consistency, clipping (`<= -1.2 dB`), and a hard **Zero Tail-Static / Zero Nested-RIFF/C2PA** regression gate (`tailStaticFreePct === 100%`).
-
-```mermaid
-flowchart TD
-    Tap["Child Taps Tile / Sentence / Phonics"] --> Mem{"In-Memory or Browser Cache Hit?"}
-    Mem -- "Yes (<20ms / Offline)" --> Play["Play Clean WAV"]
-    Mem -- "No" --> API["POST /api/tts"]
-    API --> Blob{"Vercel Blob iter4 Cache Hit?"}
-    Blob -- "Yes (<30ms, $0)" --> Play
-    Blob -- "Legacy iter3 Hit" --> Heal["Auto-Heal: Strip Outer WAV + C2PA"]
-    Blob -- "Miss" --> Gem["Gemini TTS (v1beta, #### TRANSCRIPT)"]
-    Gem --> Norm["normalizeGeminiAudioToWav (Strip C2PA, -2.5 dBFS, Cosine Fades)"]
-    Heal --> After["Next.js after() -> Put iter4 Blob"]
-    Norm --> After
-    Norm --> Play
-    Heal --> Play
-    Gem -. "Rate limit / Offline Fallback" .-> Dev["Gender-Matched Enhanced Device Voice"]
+    Tap["Child Taps Tile / Phonics / Calm / SOS"] --> Stop["Stop Prior Audio + Unlock AudioContext"]
+    Stop --> Custom{"Parent custom audioPathname?"}
+    Custom -- Yes --> Media["Play Private Blob via /api/media"]
+    Custom -- No --> Resolve{"DB audioPath or Manifest Match?"}
+    Resolve -- Direct MP3 --> L1{"Decoded in L1 AudioBuffer Cache?"}
+    L1 -- Yes --> PlayWA["Play Web Audio Buffer (<5ms)"]
+    L1 -- No --> SW["Fetch /audio/<id>.mp3 (SW Cache-First)"]
+    SW -- OK --> Decode["Decode & Cache -> Play Web Audio"]
+    Decode -- Decode Error --> Html["Pooled HTMLAudioElement"]
+    Resolve -- Composed Sentence --> Stitch["Load Tile MP3s -> Stitch AudioBuffer -> Play"]
+    SW -. Missing / Error .-> Fallback["Quiet window.speechSynthesis Fallback"]
+    Html -. Playback Error .-> Fallback
+    Resolve -- Uncatalogued Freeform --> Fallback
 ```
 
 ---
@@ -192,7 +180,7 @@ When a parent signs up and hands the tablet to their child, **KindVoice** transi
 
 1. **Identity & Seeding:** Better Auth issues an `HttpOnly` session cookie backed by Neon Postgres, and `ensureParentHasChild` provisions the child's starting vocabulary and routines.
 2. **Sensory State:** `KindVoiceWorkspace` applies `data-sensory-theme` (`calm`, `high-contrast`, `dark-calm`) and `data-reduced-motion` directly to `<html>`, adapting every tile, border, and animation across all four child tabs.
-3. **Offline-Resilient Speech:** Every communication action speaks immediately via client-side Web Speech API / Web Audio (or cached private audio clip) *before* asynchronously persisting telemetry to Neon Postgres—so slow school Wi-Fi never delays a child's voice.
+3. **Instant Offline Static Speech:** On load, `public/sw.js` precaches `/audio/*.mp3` (all 504 Eve clips) and `speech-prewarm.ts` hydrates visible tiles into the L1 Web Audio `AudioBuffer` cache so taps and composed sentences play in `< 5 ms` with zero runtime TTS API calls.
 4. **Closed Feedback Loop for Parents & SLTs:** Every spoken sentence, Zone check-in, Body Pain Map tap, and Phonics mastery milestone flows into `communication_log` and `phonics_progress`, surfacing in the PIN-locked **SLT Insights** view so parents can spot hidden sensory triggers and share real progress with teachers and therapists.
 
 ```mermaid
@@ -201,9 +189,13 @@ flowchart LR
     A -- "Verified userId" --> API["Next.js 16 Route Handlers"]
     API -- "Drizzle ORM SQL" --> DB["Neon Postgres (London lhr1)"]
     API -- "Private Put / Authenticated Stream" --> BLOB["Vercel Blob (Private Store)"]
-    P -- "Tile / Zone / Pain / Phonics Tap" --> TTS["Web Speech API & Web Audio Synth"]
+    DEV["Local Dev Script (audio:generate)"] -- "One-Time ElevenLabs Eve Synthesis" --> MP3["/public/audio/*.mp3 (504 clips, 6.12 MB)"]
+    DEV -- "audio_path + spoken_text_override" --> DB
+    P -- "Cache-First Offline Fetch" --> SW["Service Worker (/sw.js)"]
+    SW -- "Static MP3 Assets" --> MP3
+    P -- "Tile / Zone / Pain / Phonics Tap (<5ms)" --> WA["Web Audio AudioBuffer L1 + Stitched AAC + SpeechSynthesis Fallback"]
     P -- "Async Telemetry & Progress" --> API
-    DB -- "Child Profile, 96+ Tiles, Schedules, Insights" --> P
+    DB -- "Child Profile, 96+ Tiles (audio_path), Schedules, Insights" --> P
 ```
 
 ---
@@ -228,3 +220,38 @@ flowchart LR
 - **Neural TTS Crackle Fix & Waveform Verification (`iter4-clean-wav-pcm`):**
   - Diagnosed the trailing ~160–200 ms "out-of-tune radio" static burst to `gemini-3.8-flash-tts` returning a RIFF/WAVE container with an appended 7.7 KB `C2PA` metadata chunk that was previously double-wrapped as PCM.
   - Verified live on `https://kindvoice-aac.vercel.app/api/tts`: `X-TTS-Stripped-Chunks: C2PA`, `hasC2pa: false`, `hasNestedRiff: false`, `clippingFree: true` (`maxDb <= -2.5 dB`), `tailStaticFree: true` (`tail100msRms` dropped from `~20,280` to `37–142`), `sensorySafetyScore: 5/5`, and repeat calls return `X-TTS-Cache: HIT` via Next.js `after()`.
+- **Instant & Consistent Speech Optimization Loop (Rounds 0 → 3, `evals/voice/reports/loop-history.md`):**
+  | Metric | Round 0 Baseline | Round 1 | Round 2 | Round 3 Final | Gate |
+  |---|---:|---:|---:|---:|---|
+  | Prewarmed Board Tiles p95 (`<50 ms`) | 449.4 ms | 1.7 ms | 1.2 ms | **0.7 ms** (p50 0.5 ms) | PASS |
+  | Repeat Taps p95 (`<20 ms`) | 22.5 ms | 0.5 ms | 0.5 ms | **0.5 ms** (p50 0.5 ms) | PASS |
+  | Custom Sentences p95 (`<300 ms`) | 1431.9 ms | 1411.2 ms | 4.1 ms | **2.0 ms** (composed 2.0 ms, live-prefetched 0.5 ms) | PASS |
+  | Zero Double-Speak (`100%`) | 14.3% (13 dup) | 100% (7/7) | 100% (9/9) | **100% (9/9, 0 dup)** | PASS |
+  | Voice Consistency (`100%`) | 58.9% (1 flip) | 83.9% | 81.0% (caught ellipsis bug) | **100% (0 flips across 18 cards / 8 screens)** | PASS |
+  | Acoustic Safety (`/100`) | 99.8 | 99.8 | 99.8 | **99.8 / 100** | PASS |
+- **Single Female Voice Unification & Zero "Capital I" Pronunciation Loop (Rounds 4 → 6, `iter5-unified-female-v1`, `evals/voice/voice-unification-eval.ts`):**
+  | Round | Label | Gate A: Zero 'Capital X' | Gate B: Single Female Voice (10 Surfaces) | Gate C: Latency / 2x / Acoustic | Overall |
+  |---:|---|---:|---|---|---|
+  | 4 | Baseline Audit | ❌ 83% | ❌ 30% (Neural: ❌ Split-Brain: ❌ Device: ❌) | ✅ 0.5 ms / 2.0 ms / 100% / 99.8 | ❌ FAIL |
+  | 5 | Round 1 Opt | ❌ 86% (`A7` mixed-caps) | ❌ 77% (`B11` calm-dot / `B12` init race / `B13` match closure) | ✅ 0.5 ms / 2.0 ms / 100% / 99.8 | ❌ FAIL |
+  | 6 | Round 2 Final | **✅ 100% (7/7)** | **✅ 100% (14/14 — Neural: ✅ Split-Brain: ✅ Device: ✅)** | **✅ 0.5 ms / 0.5 ms / 2.0 ms / 100% / 99.8** | **✅ 26/26 PASS** |
+- **Automated Speech Test Suite (`npx tsx --test tests/speech/*.test.ts` — 62/62 PASS, 0 failures):**
+  - `voice-unification.test.ts` (20/20 PASS): Includes all Round 1–2 voice-unification checks PLUS single-utterance Phonics Soundboard zero-stutter check across all 47 Phase 2–5 cards (`"m for milk"`, `"p for park"`), Elkonin clean single-letter pronunciation (`e` -> `"e"` instead of `"eh"`/`"ay"`), and Phase 1 `playEnvironmentalSynth()` suspended-`AudioContext` resume sequencing.
+  - `concurrency-double-speak.test.ts` (12/12 PASS): 10/50/200/600 ms rapid taps, A->B out-of-order & fast-cancel races, 500/1500/5000 ms slow-network timer races, rapid sentence build + Speak, `stopSpeaking()` abort, failing `speakTileAudio` race.
+  - `voice-consistency.test.ts` (5/5 PASS): cold `voiceschanged` hydration, identical voice across all 7 surfaces, 429/503 stress with zero ping-pong, gender/non-robotic lock, component static audit.
+  - `latency-and-audio-pcm.test.ts` (5/5 PASS): prewarmed & repeat click-to-audio `<50 ms`, C2PA strip, `-2.5 dBFS` peak ceiling, tail-static trim, clinical WAV fixtures.
+  - `tts-api.test.ts` (9/9 PASS): metadata contract, 400/401/public preview, locked single model, L1 `MEM-HIT` `<10 ms`, 5x `COALESCED-HIT`, 429 circuit breaker preserving L1/L2 cache, `ETag`/304, `POST /api/tts/prewarm`.
+  - `round2-edge-cases.test.ts` (9/9 PASS): background/stitch/hover 503 isolation, iPad Safari suspended `AudioContext` -> HTMLAudio/device fallback (0 silence), slow-fetch mid-syllable bounce guard, RFC 9110 weak/multi `ETag` (`W/"..."`), `iter5` zero-`iter3`-poisoning prewarm inspection, `prepareSpeechText` strict idempotency + ellipsis prewarm->tap L1 hit, offline Cache API `<50 ms`, StrictMode double-prewarm coalescing, Parent Voice Lab persona switch, same-tick `A->B->A` race.
+  - `browser-e2e.test.ts` (2/2 PASS): real Headless Chrome (CDP) DOM clicks on `/` against production build (`I`, `need`, `water` + Speak `"I need water"`, `<50 ms` cached/stitched click, 0 double-speaks, 0 bare uppercase `"I"` to `speechSynthesis`, 100% consistent female voice).
+- **Full PIN-Protected In-Place Customization Across All Pages (`child_profile.custom_config_json` + `/api/schedules` + `/api/tiles` + `/api/diary` + `/api/children/[id]`):**
+  - Added PIN-protected **Edit Page** toggle & amber **Parent Edit Mode** banner (`Lock for {child.name}` 1-tap exit) across every page so parents can fully tailor the app to each child's foods, activities, routines, calmers, phonics words, and diary stories without leaving Child Mode.
+  - **Routine:** Create brand-new Visual Schedules, rename or delete any default/custom schedule, add/edit/reorder/delete individual steps (with icons or private family photos), edit First–Then boxes inline, and customize `"While I wait, I can:"` ideas.
+  - **Talk:** Add/edit/delete cards in any folder (Core, Food & Drink, Play & Fun, Feelings, People, Places, Quick Phrases) with private photo upload, and create brand-new custom topic folders.
+  - **Calm & SOS:** Add/delete/restore Zone calming choices (Blue/Green/Yellow/Red), Sensory Comfort cards, and urgent 1-tap `I Need Help` SOS buttons.
+  - **Phonics & Diary:** Add/hide/restore custom Phonics Soundboard cards & custom Elkonin spelling words (e.g. child's name, favourite foods/toys), and add/edit/delete Diary stories inline.
+- **Static ElevenLabs Eve Audio Migration (`eve-static-mp3-v1`):**
+  - Generated **504 unique static MP3 clips** (`6.12 MB`, `mp3_44100_64`, voice **Eve** `BZgkqPqms7Kj9ulSkVzn`, model `eleven_multilingual_v2`, `stability: 0.80`, `similarity_boost: 0.75`, `style: 0.0`, `use_speaker_boost: true`) covering every AAC tile, core word, isolated letter/syllable/digraph/blend, phonics card/word/game prompt, SOS card, Calm Zone, Body/Pain map, Visual Schedule, Diary, and Landing phrase.
+  - Verified via `npm run audio:verify`: **1,824/1,824** `aac_tile` rows valid (`0` null, `0` broken) and **504/504** `static_audio_clip` rows valid (`0` null, `0` broken).
+  - Verified `--force <id>` single-clip regeneration live (`phonics-next-w,pain-ears-mild,pain-ears-lot` re-rolled in 3 calls without regenerating untouched clips).
+  - Removed `@google/genai`, `src/app/api/tts/**`, `src/lib/tts-server.ts`, and `src/lib/audio-pcm.ts`; verified zero `ELEVENLABS_API_KEY`, `GEMINI_API_KEY`, or `/api/tts` references in `src/` or `public/`, and confirmed `.env.local` is gitignored.
+  - Verified `npx tsc --noEmit` (0 errors), `npx tsx --test tests/speech/static-audio-player.test.ts` (6/6 PASS), and `npm run build` (clean Next.js 16.5 Turbopack production build).

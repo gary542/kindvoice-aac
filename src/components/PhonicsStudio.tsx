@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRight,
   Award,
@@ -8,13 +8,23 @@ import {
   Delete,
   Ear,
   Keyboard,
+  Pencil,
+  Plus,
   Puzzle,
   RefreshCw,
+  RotateCcw,
   Sparkles,
   Trash2,
   Volume2,
 } from "lucide-react";
-import type { AacTileRow, ChildProfileRow, PhonicsProgressRow } from "@/db/schema";
+import type {
+  AacTileRow,
+  ChildCustomConfig,
+  ChildProfileRow,
+  CustomPhonicsCard,
+  CustomPhonicsWord,
+  PhonicsProgressRow,
+} from "@/db/schema";
 import {
   PHASE_1_SOUNDS,
   PHONICS_ITEMS,
@@ -23,13 +33,26 @@ import {
   type PhonicsItem,
   type PhonicsWord,
 } from "@/data/phonics-uk";
-import { AacSymbol } from "@/components/AacSymbol";
-import { playEnvironmentalSynth, speakText } from "@/lib/speech";
+import { AacSymbol, SYMBOL_CATALOG } from "@/components/AacSymbol";
+import {
+  buildChildSpeechOptions,
+  playEnvironmentalSynth,
+  speakText,
+  stopEnvironmentalSynth,
+  unlockAudioContext,
+} from "@/lib/speech";
+import { prepareSpeechText } from "@/lib/voice-config";
+import { prefetchPhrase, prewarmPhrases } from "@/lib/speech-prewarm";
 
 interface PhonicsStudioProps {
   child: ChildProfileRow;
   tiles: AacTileRow[];
   progress: PhonicsProgressRow[];
+  editMode?: boolean;
+  onRequestEditMode?: () => void;
+  onUpdateCustomConfig?: (
+    updater: (prev: ChildCustomConfig) => ChildCustomConfig
+  ) => Promise<void>;
   onRecordProgress: (payload: {
     phase: number;
     itemKey: string;
@@ -52,6 +75,9 @@ export function PhonicsStudio({
   child,
   tiles,
   progress,
+  editMode = false,
+  onRequestEditMode,
+  onUpdateCustomConfig,
   onRecordProgress,
 }: PhonicsStudioProps) {
   const [selectedPhase, setSelectedPhase] = useState<1 | 2 | 3 | 4 | 5>(
@@ -59,11 +85,35 @@ export function PhonicsStudio({
   );
   const [mode, setMode] = useState<StudioMode>("sounds");
 
+  // Parent Edit Mode forms for custom Phonics Soundboard cards & Elkonin words
+  const [newCardGrapheme, setNewCardGrapheme] = useState("");
+  const [newCardWord, setNewCardWord] = useState("");
+  const [newCardSymbol, setNewCardSymbol] = useState("sparkles");
+  const [newWordText, setNewWordText] = useState("");
+  const [newWordChunks, setNewWordChunks] = useState("");
+  const [newWordHint, setNewWordHint] = useState("");
+  const [newWordSymbol, setNewWordSymbol] = useState("sparkles");
+
+  // Merge built-in + parent-added Phonics words (excluding parent-hidden defaults)
+  const allPhonicsWords = useMemo<PhonicsWord[]>(() => {
+    const hidden = new Set(child.customConfigJson?.hiddenPhonicsWords ?? []);
+    const custom = (child.customConfigJson?.customPhonicsWords ?? []).map((w) => ({
+      word: w.word,
+      phase: w.phase,
+      chunks: w.chunks,
+      symbolKey: w.symbolKey,
+      hint: w.hint,
+    }));
+    const defaults = PHONICS_WORDS.filter((w) => !hidden.has(w.word));
+    const merged = [...custom, ...defaults];
+    return merged.length > 0 ? merged : PHONICS_WORDS;
+  }, [child.customConfigJson?.customPhonicsWords, child.customConfigJson?.hiddenPhonicsWords]);
+
   // Elkonin Sound Box state
   const phaseWords = useMemo(() => {
-    const exact = PHONICS_WORDS.filter((w) => w.phase === selectedPhase);
-    return exact.length > 0 ? exact : PHONICS_WORDS.filter((w) => w.phase === 2);
-  }, [selectedPhase]);
+    const exact = allPhonicsWords.filter((w) => w.phase === selectedPhase);
+    return exact.length > 0 ? exact : allPhonicsWords;
+  }, [allPhonicsWords, selectedPhase]);
   const [wordIdx, setWordIdx] = useState(0);
   const currentWord: PhonicsWord = phaseWords[wordIdx % phaseWords.length];
   const [placedChunks, setPlacedChunks] = useState<string[]>([]);
@@ -75,19 +125,68 @@ export function PhonicsStudio({
   const [matchBanner, setMatchBanner] = useState<string>(
     "Tap Listen, then tap the matching card!"
   );
+  const [isPlayingMatchPrompt, setIsPlayingMatchPrompt] = useState(false);
 
   // Picture-to-Text Keyboard state
   const [typedText, setTypedText] = useState("");
+  const delayedSpeechTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastCardTapRef = useRef<{ key: string; at: number }>({ key: "", at: 0 });
 
-  const speechOpts = {
-    locale: child.voiceLocale,
-    voiceName: child.voiceName,
-    voiceEngine: child.voiceEngine,
-    voicePersona: child.voicePersona,
-    context: "phonics" as const,
-    rate: Math.max(0.75, child.voiceRate - 0.08),
-    pitch: child.voicePitch,
-  };
+  const scheduleSpeech = useCallback(
+    (text: string, delayMs: number, opts: ReturnType<typeof buildChildSpeechOptions>, beforeSpeak?: () => void) => {
+      if (delayedSpeechTimerRef.current) {
+        clearTimeout(delayedSpeechTimerRef.current);
+        delayedSpeechTimerRef.current = null;
+      }
+      delayedSpeechTimerRef.current = setTimeout(() => {
+        delayedSpeechTimerRef.current = null;
+        beforeSpeak?.();
+        speakText(text, opts);
+      }, delayMs);
+    },
+    []
+  );
+
+  const cancelDelayedSpeech = useCallback(() => {
+    if (delayedSpeechTimerRef.current) {
+      clearTimeout(delayedSpeechTimerRef.current);
+      delayedSpeechTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      cancelDelayedSpeech();
+      stopEnvironmentalSynth();
+    };
+  }, [cancelDelayedSpeech]);
+
+  const speechOpts = useMemo(
+    () => buildChildSpeechOptions(child, "phonics"),
+    [
+      child.voiceLocale,
+      child.voiceName,
+      child.voiceEngine,
+      child.voicePersona,
+      child.voiceRate,
+      child.voicePitch,
+    ]
+  );
+
+  // Full words & typed sentences in Symbol Keyboard / Elkonin whole-word playback MUST use
+  // natural "aac" speech (never phonics phoneme mode!) so they share the EXACT same warm female
+  // voice & instant word-stitching cache as TalkBoard.
+  const sentenceSpeechOpts = useMemo(
+    () => buildChildSpeechOptions(child, "aac"),
+    [
+      child.voiceLocale,
+      child.voiceName,
+      child.voiceEngine,
+      child.voicePersona,
+      child.voiceRate,
+      child.voicePitch,
+    ]
+  );
 
   const progressMap = useMemo(() => {
     const map = new Map<string, PhonicsProgressRow>();
@@ -97,10 +196,165 @@ export function PhonicsStudio({
     return map;
   }, [progress]);
 
+  const allPhonicsItems = useMemo<PhonicsItem[]>(() => {
+    const hidden = new Set(child.customConfigJson?.hiddenPhonicsCards ?? []);
+    const custom: PhonicsItem[] = (child.customConfigJson?.customPhonicsCards ?? []).map(
+      (c) => ({
+        key: c.key,
+        phase: c.phase,
+        grapheme: c.grapheme,
+        pureSoundPrompt: c.grapheme,
+        exampleWord: c.exampleWord,
+        mnemonic: c.spokenPrompt,
+        spokenPrompt: c.spokenPrompt,
+        symbolKey: c.symbolKey,
+        color: c.color,
+        isDigraph: c.isDigraph,
+      })
+    );
+    const defaults = PHONICS_ITEMS.filter((i) => !hidden.has(i.key));
+    return [...custom, ...defaults];
+  }, [child.customConfigJson?.customPhonicsCards, child.customConfigJson?.hiddenPhonicsCards]);
+
   const phaseItems = useMemo(
-    () => PHONICS_ITEMS.filter((item) => item.phase === selectedPhase),
-    [selectedPhase]
+    () => allPhonicsItems.filter((item) => item.phase === selectedPhase),
+    [allPhonicsItems, selectedPhase]
   );
+
+  async function handleAddCustomPhonicsCard(e: React.FormEvent) {
+    e.preventDefault();
+    if (!onUpdateCustomConfig) return;
+    const grapheme = newCardGrapheme.trim().toLowerCase();
+    const exampleWord = newCardWord.trim();
+    if (!grapheme || !exampleWord) return;
+    const targetPhase = (selectedPhase === 1 ? 2 : selectedPhase) as 2 | 3 | 4 | 5;
+    const spokenPrompt =
+      grapheme.length === 1
+        ? `${grapheme} for ${exampleWord}`
+        : `${grapheme} as in ${exampleWord}`;
+    const card: CustomPhonicsCard = {
+      key: `custom-ph-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      phase: targetPhase,
+      grapheme,
+      exampleWord,
+      spokenPrompt,
+      symbolKey: newCardSymbol,
+      color: targetPhase === 2 ? "#0D9488" : targetPhase === 3 ? "#7C3AED" : "#D97706",
+      isDigraph: grapheme.length > 1,
+    };
+    await onUpdateCustomConfig((prev) => ({
+      ...prev,
+      customPhonicsCards: [card, ...(prev.customPhonicsCards ?? [])],
+    }));
+    setNewCardGrapheme("");
+    setNewCardWord("");
+    setNewCardSymbol("sparkles");
+  }
+
+  async function handleDeletePhonicsCard(itemKey: string) {
+    if (!onUpdateCustomConfig) return;
+    await onUpdateCustomConfig((prev) => {
+      const isCustom = (prev.customPhonicsCards ?? []).some((c) => c.key === itemKey);
+      if (isCustom) {
+        return {
+          ...prev,
+          customPhonicsCards: (prev.customPhonicsCards ?? []).filter((c) => c.key !== itemKey),
+        };
+      }
+      const hidden = new Set(prev.hiddenPhonicsCards ?? []);
+      hidden.add(itemKey);
+      return { ...prev, hiddenPhonicsCards: [...hidden] };
+    });
+  }
+
+  async function handleAddCustomPhonicsWord(e: React.FormEvent) {
+    e.preventDefault();
+    if (!onUpdateCustomConfig) return;
+    const word = newWordText.trim().toLowerCase();
+    if (!word) return;
+    const chunks = newWordChunks
+      .trim()
+      ? newWordChunks
+          .split(/[,\s-]+/)
+          .map((c) => c.trim().toLowerCase())
+          .filter(Boolean)
+      : word.split("");
+    const targetPhase = (selectedPhase === 1 ? 2 : selectedPhase) as 2 | 3 | 4 | 5;
+    const customWord: CustomPhonicsWord = {
+      id: `pw-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      word,
+      phase: targetPhase,
+      chunks: chunks.length > 0 ? chunks : word.split(""),
+      symbolKey: newWordSymbol,
+      hint: newWordHint.trim() || `Spell "${word}"`,
+    };
+    await onUpdateCustomConfig((prev) => ({
+      ...prev,
+      customPhonicsWords: [customWord, ...(prev.customPhonicsWords ?? [])],
+    }));
+    setWordIdx(0);
+    setPlacedChunks([]);
+    setWordSolved(false);
+    setNewWordText("");
+    setNewWordChunks("");
+    setNewWordHint("");
+    setNewWordSymbol("sparkles");
+  }
+
+  async function handleDeleteCurrentPhonicsWord(wordName: string) {
+    if (!onUpdateCustomConfig) return;
+    await onUpdateCustomConfig((prev) => {
+      const isCustom = (prev.customPhonicsWords ?? []).some((w) => w.word === wordName);
+      if (isCustom) {
+        return {
+          ...prev,
+          customPhonicsWords: (prev.customPhonicsWords ?? []).filter((w) => w.word !== wordName),
+        };
+      }
+      const hidden = new Set(prev.hiddenPhonicsWords ?? []);
+      hidden.add(wordName);
+      return { ...prev, hiddenPhonicsWords: [...hidden] };
+    });
+    setPlacedChunks([]);
+    setWordSolved(false);
+  }
+
+  async function handleRestoreDefaultPhonics() {
+    if (!onUpdateCustomConfig) return;
+    await onUpdateCustomConfig((prev) => ({
+      ...prev,
+      hiddenPhonicsCards: [],
+      hiddenPhonicsWords: [],
+    }));
+  }
+
+  // Pre-warm active phase phonics prompts into L1 AudioBuffer cache
+  useEffect(() => {
+    const controller = new AbortController();
+    const items =
+      selectedPhase === 1
+        ? PHASE_1_SOUNDS.map((s) => ({ text: s.spokenHint, context: "aac" as const }))
+        : phaseItems.map((p) => ({
+            text: p.spokenPrompt,
+            context: "aac" as const,
+          }));
+    void prewarmPhrases(items, sentenceSpeechOpts, {
+      concurrency: 2,
+      synthesizeMissing: 2,
+      signal: controller.signal,
+    });
+    return () => controller.abort();
+  }, [selectedPhase, phaseItems, sentenceSpeechOpts]);
+
+  // Prefetch custom typed text in Symbol Keyboard mode as the child spells so Speak is instant
+  useEffect(() => {
+    const clean = typedText.trim();
+    if (mode !== "keyboard" || clean.length < 2) return;
+    const timer = setTimeout(() => {
+      void prefetchPhrase(clean, sentenceSpeechOpts);
+    }, 180);
+    return () => clearTimeout(timer);
+  }, [mode, typedText, sentenceSpeechOpts]);
 
   // Deterministic, stable 4 choices for Listen & Match
   const matchOptions = useMemo(() => {
@@ -115,8 +369,14 @@ export function PhonicsStudio({
         targetKey: target.key,
         targetLabel: target.label,
         playPrompt: () => {
+          cancelDelayedSpeech();
+          unlockAudioContext();
+          setIsPlayingMatchPrompt(true);
+          setMatchBanner("Listening… tap the matching card!");
           playEnvironmentalSynth(target.synthType);
-          setTimeout(() => speakText(target.spokenHint, speechOpts), 750);
+          scheduleSpeech(target.spokenHint, 1050, sentenceSpeechOpts, () => {
+            setIsPlayingMatchPrompt(false);
+          });
         },
         cards: [...list.slice(shift), ...list.slice(0, shift)].map((s) => ({
           key: s.key,
@@ -138,10 +398,15 @@ export function PhonicsStudio({
       targetKey: target.key,
       targetLabel: target.grapheme,
       playPrompt: () => {
-        speakText(
-          `Find the sound ${target.pureSoundPrompt}, as in ${target.exampleWord}`,
-          speechOpts
-        );
+        cancelDelayedSpeech();
+        unlockAudioContext();
+        setIsPlayingMatchPrompt(true);
+        setMatchBanner("Listening… tap the matching card!");
+        speakText(`Find ${target.spokenPrompt}`, {
+          ...sentenceSpeechOpts,
+          onEnd: () => setIsPlayingMatchPrompt(false),
+        });
+        setTimeout(() => setIsPlayingMatchPrompt(false), 1800);
       },
       cards: [...list.slice(shift), ...list.slice(0, shift)].map((p) => ({
         key: p.key,
@@ -151,8 +416,7 @@ export function PhonicsStudio({
         color: p.color,
       })),
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedPhase, matchRound, phaseItems]);
+  }, [selectedPhase, matchRound, phaseItems, speechOpts, sentenceSpeechOpts, scheduleSpeech]);
 
   // Shuffled bank of sound tiles for the active Elkonin word
   const elkoninBank = useMemo(() => {
@@ -169,21 +433,25 @@ export function PhonicsStudio({
 
   function handleSelectElkoninTile(chunk: string) {
     if (wordSolved) return;
+    cancelDelayedSpeech();
     const expected = currentWord.chunks[placedChunks.length];
-    speakText(chunk, { ...speechOpts, rate: 0.78 });
 
     if (chunk === expected) {
+      unlockAudioContext();
+      speakText(chunk, speechOpts);
       const next = [...placedChunks, chunk];
       setPlacedChunks(next);
       if (next.length === currentWord.chunks.length) {
         setWordSolved(true);
-        setTimeout(() => {
-          playEnvironmentalSynth("chime-success");
-          speakText(
-            `${currentWord.chunks.join(" ")}... ${currentWord.word}! Well done!`,
-            speechOpts
-          );
-        }, 350);
+        const spokenParts = currentWord.chunks
+          .map((c) => prepareSpeechText(c, "phonics"))
+          .join(", ");
+        scheduleSpeech(
+          `${spokenParts}. ${currentWord.word}! Well done!`,
+          420,
+          sentenceSpeechOpts,
+          () => playEnvironmentalSynth("chime-success")
+        );
         onRecordProgress({
           phase: currentWord.phase,
           itemKey: `word:${currentWord.word}`,
@@ -192,22 +460,28 @@ export function PhonicsStudio({
         });
       }
     } else {
-      // Gentle errorless guidance — never harsh buzzers
-      speakText(`Listen carefully… the next sound is ${expected}`, speechOpts);
+      // Gentle errorless guidance — single clear prompt matching exact letter/digraph sound
+      const spokenExpected = prepareSpeechText(expected, "phonics");
+      speakText(`Listen carefully, the next sound is ${spokenExpected}`, sentenceSpeechOpts);
     }
   }
 
   function handleNextElkoninWord() {
+    cancelDelayedSpeech();
     setWordIdx((i) => i + 1);
     setPlacedChunks([]);
     setWordSolved(false);
   }
 
   async function handleMatchCardTap(cardKey: string, cardTitle: string) {
+    cancelDelayedSpeech();
+    stopEnvironmentalSynth();
+    setIsPlayingMatchPrompt(false);
+
     if (cardKey === matchOptions.targetKey) {
       playEnvironmentalSynth("chime-success");
       setMatchBanner(`Brilliant! You found "${cardTitle}"!`);
-      speakText(`Well done! That is ${cardTitle}.`, speechOpts);
+      speakText(`Well done! That is ${cardTitle}.`, sentenceSpeechOpts);
       await onRecordProgress({
         phase: selectedPhase,
         itemKey: cardKey,
@@ -235,7 +509,17 @@ export function PhonicsStudio({
   }
 
   function handleTapPhonemeCard(item: PhonicsItem) {
-    speakText(`${item.pureSoundPrompt}. ${item.mnemonic}.`, speechOpts);
+    const now = Date.now();
+    const dwellMs = Math.max(250, child.tapDelayMs ?? 250);
+    if (lastCardTapRef.current.key === item.key && now - lastCardTapRef.current.at < dwellMs) {
+      return;
+    }
+    lastCardTapRef.current = { key: item.key, at: now };
+
+    cancelDelayedSpeech();
+    unlockAudioContext();
+    // Speak once cleanly (e.g. "m for milk", "p for park") — never repeating the letter/sound twice
+    speakText(item.spokenPrompt, sentenceSpeechOpts);
     onRecordProgress({
       phase: item.phase,
       itemKey: item.key,
@@ -362,8 +646,10 @@ export function PhonicsStudio({
                     key={sound.key}
                     type="button"
                     onClick={() => {
+                      cancelDelayedSpeech();
+                      unlockAudioContext();
                       playEnvironmentalSynth(sound.synthType);
-                      setTimeout(() => speakText(sound.spokenHint, speechOpts), 750);
+                      scheduleSpeech(sound.spokenHint, 1050, sentenceSpeechOpts);
                       onRecordProgress({
                         phase: 1,
                         itemKey: sound.key,
@@ -386,47 +672,126 @@ export function PhonicsStudio({
             </>
           ) : (
             <>
-              <p className="text-sm text-[var(--kv-ink-muted)] mb-3">
-                Tap a letter or fused digraph card to hear the pure phonics sound and its picture anchor.
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <p className="text-sm text-[var(--kv-ink-muted)]">
+                  Tap a letter or fused digraph card to hear the sound and its picture anchor.
+                </p>
+                <div className="flex items-center gap-2">
+                  {editMode && (child.customConfigJson?.hiddenPhonicsCards?.length ?? 0) > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleRestoreDefaultPhonics}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--kv-brand)] hover:underline cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      Restore defaults
+                    </button>
+                  )}
+                  {!editMode && onRequestEditMode && (
+                    <button
+                      type="button"
+                      onClick={onRequestEditMode}
+                      className="inline-flex items-center gap-1 rounded-xl border border-[var(--kv-brand)]/40 bg-[var(--kv-brand-soft)] px-3 py-1.5 text-xs font-semibold text-[var(--kv-brand-dark)] cursor-pointer"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                      Edit Phonics
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {editMode && onUpdateCustomConfig && (
+                <form
+                  onSubmit={handleAddCustomPhonicsCard}
+                  className="mb-4 rounded-2xl border-2 border-dashed border-[var(--kv-brand)]/60 bg-[var(--kv-bg)] p-3.5 grid grid-cols-1 sm:grid-cols-4 gap-2"
+                >
+                  <input
+                    type="text"
+                    required
+                    maxLength={8}
+                    value={newCardGrapheme}
+                    onChange={(e) => setNewCardGrapheme(e.target.value)}
+                    placeholder="Letter / sound (e.g. h)"
+                    className="rounded-xl border border-[var(--kv-border)] bg-[var(--kv-surface)] px-3 py-2 text-sm font-medium"
+                  />
+                  <input
+                    type="text"
+                    required
+                    value={newCardWord}
+                    onChange={(e) => setNewCardWord(e.target.value)}
+                    placeholder={`Word (e.g. ${child.name}, Lego)`}
+                    className="rounded-xl border border-[var(--kv-border)] bg-[var(--kv-surface)] px-3 py-2 text-sm font-medium"
+                  />
+                  <select
+                    value={newCardSymbol}
+                    onChange={(e) => setNewCardSymbol(e.target.value)}
+                    className="rounded-xl border border-[var(--kv-border)] bg-[var(--kv-surface)] px-3 py-2 text-sm"
+                  >
+                    {SYMBOL_CATALOG.map((s) => (
+                      <option key={s.key} value={s.key}>
+                        {s.label}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="submit"
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[var(--kv-brand)] text-white px-4 py-2 text-sm font-semibold cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    Add Card
+                  </button>
+                </form>
+              )}
+
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
                 {phaseItems.map((item) => {
                   const stat = progressMap.get(item.key);
                   return (
-                    <button
-                      key={item.key}
-                      type="button"
-                      onClick={() => handleTapPhonemeCard(item)}
-                      style={{ borderColor: item.color }}
-                      className="aac-tile relative rounded-2xl border-2 border-b-4 bg-[var(--kv-bg)] p-4 flex flex-col items-center gap-2 text-center cursor-pointer"
-                    >
-                      {stat?.mastered && (
-                        <span
-                          title="Mastered"
-                          className="absolute top-2 right-2 rounded-full bg-[#DCFCE7] text-[#15803D] p-1"
-                        >
-                          <Sparkles className="w-3.5 h-3.5" />
-                        </span>
-                      )}
-                      {item.isDigraph && (
-                        <span
-                          style={{ backgroundColor: item.color }}
-                          className="text-[10px] font-bold uppercase tracking-wide text-white px-2 py-0.5 rounded-full"
-                        >
-                          Fused sound
-                        </span>
-                      )}
-                      <span
-                        style={{ color: item.color }}
-                        className="font-[family-name:var(--font-display)] text-4xl sm:text-5xl font-bold leading-none py-1"
+                    <div key={item.key} className="relative">
+                      <button
+                        type="button"
+                        onClick={() => handleTapPhonemeCard(item)}
+                        style={{ borderColor: item.color }}
+                        className="w-full aac-tile relative rounded-2xl border-2 border-b-4 bg-[var(--kv-bg)] p-4 flex flex-col items-center gap-2 text-center cursor-pointer"
                       >
-                        {item.grapheme}
-                      </span>
-                      <div className="flex items-center gap-1.5 text-sm font-semibold text-[var(--kv-ink)]">
-                        <AacSymbol symbolKey={item.symbolKey} size={20} />
-                        <span>{item.exampleWord}</span>
-                      </div>
-                    </button>
+                        {stat?.mastered && !editMode && (
+                          <span
+                            title="Mastered"
+                            className="absolute top-2 right-2 rounded-full bg-[#DCFCE7] text-[#15803D] p-1"
+                          >
+                            <Sparkles className="w-3.5 h-3.5" />
+                          </span>
+                        )}
+                        {item.isDigraph && (
+                          <span
+                            style={{ backgroundColor: item.color }}
+                            className="text-[10px] font-bold uppercase tracking-wide text-white px-2 py-0.5 rounded-full"
+                          >
+                            Fused sound
+                          </span>
+                        )}
+                        <span
+                          style={{ color: item.color }}
+                          className="font-[family-name:var(--font-display)] text-4xl sm:text-5xl font-bold leading-none py-1"
+                        >
+                          {item.grapheme}
+                        </span>
+                        <div className="flex items-center gap-1.5 text-sm font-semibold text-[var(--kv-ink)]">
+                          <AacSymbol symbolKey={item.symbolKey} size={20} />
+                          <span>{item.exampleWord}</span>
+                        </div>
+                      </button>
+                      {editMode && onUpdateCustomConfig && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeletePhonicsCard(item.key)}
+                          aria-label={`Remove ${item.grapheme} for ${item.exampleWord}`}
+                          className="absolute top-2 right-2 rounded-lg bg-red-50 border border-red-200 p-1.5 text-red-700 hover:bg-red-100 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
                   );
                 })}
               </div>
@@ -447,26 +812,103 @@ export function PhonicsStudio({
                 Tap the sound tiles in order from left to right. No speaking needed!
               </p>
             </div>
-            <button
-              type="button"
-              onClick={handleNextElkoninWord}
-              className="inline-flex items-center gap-1.5 rounded-xl border-2 border-[var(--kv-border)] bg-[var(--kv-bg)] px-4 py-2 text-sm font-semibold text-[var(--kv-ink)] hover:border-[var(--kv-brand)] cursor-pointer"
-            >
-              <RefreshCw className="w-4 h-4" />
-              Next Word
-            </button>
+            <div className="flex items-center gap-2 flex-wrap">
+              {editMode && onUpdateCustomConfig && (
+                <button
+                  type="button"
+                  onClick={() => handleDeleteCurrentPhonicsWord(currentWord.word)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border-2 border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-100 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Remove “{currentWord.word}”
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleNextElkoninWord}
+                className="inline-flex items-center gap-1.5 rounded-xl border-2 border-[var(--kv-border)] bg-[var(--kv-bg)] px-4 py-2 text-sm font-semibold text-[var(--kv-ink)] hover:border-[var(--kv-brand)] cursor-pointer"
+              >
+                <RefreshCw className="w-4 h-4" />
+                Next Word
+              </button>
+            </div>
           </div>
+
+          {editMode && onUpdateCustomConfig && (
+            <form
+              onSubmit={handleAddCustomPhonicsWord}
+              className="mb-4 rounded-2xl border-2 border-dashed border-[var(--kv-brand)]/60 bg-[var(--kv-bg)] p-3.5 flex flex-col gap-2.5"
+            >
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-bold uppercase tracking-wide text-[var(--kv-brand-dark)]">
+                  + Add Custom Spelling Word (e.g. {child.name}, lego, train, chips)
+                </p>
+                {(child.customConfigJson?.hiddenPhonicsWords?.length ?? 0) > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleRestoreDefaultPhonics}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--kv-brand)] hover:underline cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    Restore defaults
+                  </button>
+                )}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                <input
+                  type="text"
+                  required
+                  value={newWordText}
+                  onChange={(e) => setNewWordText(e.target.value)}
+                  placeholder="Word (e.g. chips)"
+                  className="rounded-xl border border-[var(--kv-border)] bg-[var(--kv-surface)] px-3 py-2 text-sm font-medium"
+                />
+                <input
+                  type="text"
+                  value={newWordChunks}
+                  onChange={(e) => setNewWordChunks(e.target.value)}
+                  placeholder="Sounds optional (e.g. ch, i, p, s)"
+                  className="rounded-xl border border-[var(--kv-border)] bg-[var(--kv-surface)] px-3 py-2 text-sm"
+                />
+                <input
+                  type="text"
+                  value={newWordHint}
+                  onChange={(e) => setNewWordHint(e.target.value)}
+                  placeholder="Picture hint (e.g. Yummy warm food)"
+                  className="rounded-xl border border-[var(--kv-border)] bg-[var(--kv-surface)] px-3 py-2 text-sm"
+                />
+                <div className="flex gap-2">
+                  <select
+                    value={newWordSymbol}
+                    onChange={(e) => setNewWordSymbol(e.target.value)}
+                    className="flex-1 rounded-xl border border-[var(--kv-border)] bg-[var(--kv-surface)] px-2 py-2 text-xs"
+                  >
+                    {SYMBOL_CATALOG.map((s) => (
+                      <option key={s.key} value={s.key}>
+                        {s.label}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="submit"
+                    className="inline-flex items-center gap-1 rounded-xl bg-[var(--kv-brand)] text-white px-3.5 py-2 text-xs font-semibold cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Add
+                  </button>
+                </div>
+              </div>
+            </form>
+          )}
 
           <div className="flex flex-col items-center gap-5 rounded-2xl bg-[var(--kv-bg)] border border-[var(--kv-border)] p-6">
             {/* Picture Anchor & Listen Hint */}
             <button
               type="button"
-              onClick={() =>
-                speakText(
-                  `${currentWord.word}. ${currentWord.chunks.join("… ")}`,
-                  speechOpts
-                )
-              }
+              onClick={() => {
+                unlockAudioContext();
+                speakText(currentWord.word, sentenceSpeechOpts);
+              }}
               className="flex flex-col items-center gap-2 rounded-2xl border-2 border-[var(--kv-brand)] bg-[var(--kv-surface)] px-8 py-4 cursor-pointer hover:bg-[var(--kv-brand-soft)]/50"
             >
               <AacSymbol symbolKey={currentWord.symbolKey} size={56} />
@@ -516,7 +958,10 @@ export function PhonicsStudio({
                 <div className="flex items-center gap-2.5">
                   <button
                     type="button"
-                    onClick={() => speakText(currentWord.word, speechOpts)}
+                    onClick={() => {
+                      unlockAudioContext();
+                      speakText(currentWord.word, sentenceSpeechOpts);
+                    }}
                     className="inline-flex items-center gap-2 rounded-xl bg-[var(--kv-brand)] text-white px-5 py-3 font-semibold cursor-pointer"
                   >
                     <Volume2 className="w-5 h-5" />
@@ -563,10 +1008,12 @@ export function PhonicsStudio({
             <button
               type="button"
               onClick={matchOptions.playPrompt}
-              className="aac-tile inline-flex items-center gap-2.5 rounded-2xl bg-[var(--kv-brand)] hover:bg-[var(--kv-brand-dark)] text-white px-7 py-4 text-lg font-semibold cursor-pointer"
+              className={`aac-tile inline-flex items-center gap-2.5 rounded-2xl bg-[var(--kv-brand)] hover:bg-[var(--kv-brand-dark)] text-white px-7 py-4 text-lg font-semibold cursor-pointer ${
+                isPlayingMatchPrompt ? "ring-4 ring-[var(--kv-brand)]/35" : ""
+              }`}
             >
-              <Volume2 className="w-6 h-6" />
-              Listen to the Sound
+              <Volume2 className={`w-6 h-6 ${isPlayingMatchPrompt ? "animate-pulse" : ""}`} />
+              {isPlayingMatchPrompt ? "Playing Sound…" : "Listen to the Sound"}
             </button>
           </div>
 
@@ -640,7 +1087,7 @@ export function PhonicsStudio({
             <div className="flex items-center justify-end gap-2">
               <button
                 type="button"
-                onClick={() => speakText(typedText, speechOpts)}
+                onClick={() => speakText(typedText, sentenceSpeechOpts)}
                 disabled={!typedText.trim()}
                 className="inline-flex items-center gap-2 rounded-xl bg-[var(--kv-brand)] hover:bg-[var(--kv-brand-dark)] disabled:opacity-40 text-white px-5 py-2.5 font-semibold cursor-pointer"
               >
@@ -678,7 +1125,8 @@ export function PhonicsStudio({
                 key={dg}
                 type="button"
                 onClick={() => {
-                  speakText(dg, { ...speechOpts, rate: 0.78 });
+                  cancelDelayedSpeech();
+                  speakText(dg, speechOpts);
                   setTypedText((prev) => prev + dg);
                 }}
                 className="aac-tile rounded-xl border-2 border-[#7C3AED] bg-[#EDE6FE] text-[#261254] px-3.5 py-2 font-[family-name:var(--font-display)] text-lg font-bold shrink-0 cursor-pointer"
@@ -699,7 +1147,8 @@ export function PhonicsStudio({
                       key={letter}
                       type="button"
                       onClick={() => {
-                        speakText(letter, { ...speechOpts, rate: 0.8 });
+                        cancelDelayedSpeech();
+                        speakText(letter, speechOpts);
                         setTypedText((prev) => prev + letter);
                       }}
                       className={`aac-tile flex-1 max-w-[60px] h-13 sm:h-14 rounded-xl border-2 border-b-4 font-[family-name:var(--font-display)] text-2xl font-bold cursor-pointer ${

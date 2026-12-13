@@ -1,11 +1,22 @@
 import {
   ACTIVE_VOICE_CONFIG,
   CONTEXT_PROSODY,
+  buildChildSpeechOptions,
   getPersonaById,
   prepareSpeechText,
+  resolveEffectiveLocale,
+  type ChildVoiceProfile,
   type SpeechContext,
   type VoiceEngineMode,
 } from "@/lib/voice-config";
+import {
+  STATIC_AUDIO_VOICE_ID,
+  isStaticAudioPath,
+  resolveSentenceStaticAudioPaths,
+  resolveStaticAudioPath,
+} from "@/lib/static-audio";
+
+export { buildChildSpeechOptions, type ChildVoiceProfile };
 
 export interface SpeechOptions {
   locale?: string;
@@ -15,32 +26,72 @@ export interface SpeechOptions {
   context?: SpeechContext;
   rate?: number;
   pitch?: number;
+  /** Optional direct static MP3 path from `aac_tile.audio_path` */
+  audioPath?: string | null;
   onEnd?: () => void;
 }
 
-let cachedVoices: SpeechSynthesisVoice[] = [];
-let activeAudioEl: HTMLAudioElement | null = null;
-let neuralUnavailableUntil = 0;
-const memoryAudioUrlCache = new Map<string, string>();
-const BROWSER_TTS_CACHE = `kindvoice-tts-${ACTIVE_VOICE_CONFIG.version}`;
-let prunedOldCaches = false;
+export type SpeechPlaybackEngine =
+  | "static-webaudio"
+  | "static-webaudio-stitched"
+  | "static-htmlaudio"
+  | "custom-audio"
+  | "device-speech";
 
-function pruneLegacyTtsCaches(): void {
-  if (prunedOldCaches || typeof caches === "undefined") return;
-  prunedOldCaches = true;
-  caches
-    .keys()
-    .then((keys) =>
-      Promise.all(
-        keys
-          .filter((k) => k.startsWith("kindvoice-tts-") && k !== BROWSER_TTS_CACHE)
-          .map((k) => caches.delete(k))
-      )
-    )
-    .catch(() => {});
+export type SpeechCacheStatus =
+  | "MEM-BUFFER-HIT"
+  | "MEM-STITCH-HIT"
+  | "CACHE-API-HIT"
+  | "STATIC-FETCH"
+  | "CUSTOM"
+  | "DEVICE-FALLBACK";
+
+export interface SpeechPlaybackEvent {
+  requestId: number;
+  text: string;
+  preparedText: string;
+  context: SpeechContext;
+  personaId: string;
+  engine: SpeechPlaybackEngine;
+  voiceId: string;
+  cacheStatus: SpeechCacheStatus;
+  latencyMs: number;
+  startedAt: number;
 }
 
-// Robotic/novelty OS voices to avoid when picking a warm child-friendly voice
+export interface SpeechEngineState {
+  generation: number;
+  isSpeaking: boolean;
+  activeStreams: number;
+  memoryBufferCount: number;
+  inFlightCount: number;
+}
+
+const STATIC_AUDIO_CACHE = `kindvoice-static-audio-${ACTIVE_VOICE_CONFIG.version}`;
+const MAX_MEMORY_BUFFERS = 240;
+const MAX_PLAYBACK_HISTORY = 60;
+const STATIC_VOICE_CANONICAL_ID = `elevenlabs-static:${ACTIVE_VOICE_CONFIG.modelId}:${STATIC_AUDIO_VOICE_ID}`;
+
+// ── Module-Level Playback & Concurrency State (Stop-Before-Play Guard) ───────
+let speechGeneration = 0;
+let activeBufferSource: AudioBufferSourceNode | null = null;
+let activeAudioEl: HTMLAudioElement | null = null;
+let pooledAudioEl: HTMLAudioElement | null = null;
+let activeUtterance: SpeechSynthesisUtterance | null = null;
+let activeAbortController: AbortController | null = null;
+let activeSpeechPlaying = false;
+
+// ── Shared AudioContext & L1 Memory Cache ────────────────────────────────────
+let sharedAudioCtx: AudioContext | null = null;
+let audioUnlockListenersAttached = false;
+let voicesListenerAttached = false;
+let cachedVoices: SpeechSynthesisVoice[] = [];
+
+const memoryBufferCache = new Map<string, AudioBuffer>();
+const inFlightAudioFetch = new Map<string, Promise<AudioBuffer | null>>();
+const playbackHistory: SpeechPlaybackEvent[] = [];
+const speechEventListeners = new Set<(event: SpeechPlaybackEvent) => void>();
+
 const AVOID_VOICE_KEYWORDS = [
   "albert",
   "bad news",
@@ -57,163 +108,699 @@ const AVOID_VOICE_KEYWORDS = [
   "whisper",
   "wobble",
   "zarvox",
-  "grandpa",
-  "grandma",
-  "rocko",
-  "eddy",
-  "reed",
-  "fred",
-  "ralph",
-  "junior",
   "espeak",
 ];
 
-const FEMALE_VOICE_HINTS = [
-  "female",
-  "serena",
-  "martha",
-  "kate",
-  "shelley",
-  "flo",
-  "sandy",
-  "libby",
-  "sonia",
-  "maisie",
-  "samantha",
-  "ava",
-  "zoe",
-  "jenny",
-  "moira",
-  "karen",
-  "fiona",
-  "tessa",
-  "kathy",
-  "nicky",
-  "victoria",
-  "allison",
-];
-
-const MALE_VOICE_HINTS = [
-  "male",
-  "daniel",
-  "arthur",
-  "oliver",
-  "ryan",
-  "malcolm",
-  "alex",
-  "tom",
-  "aaron",
-  "gordon",
-  "jamie",
-  "lee",
-];
-
-export function setNeuralAvailable(available: boolean): void {
-  neuralUnavailableUntil = available ? 0 : Date.now() + 30 * 60 * 1000;
+function nowMs(): number {
+  return typeof performance !== "undefined" && typeof performance.now === "function"
+    ? performance.now()
+    : Date.now();
 }
+
+function recordPlaybackEvent(event: SpeechPlaybackEvent): void {
+  playbackHistory.push(event);
+  if (playbackHistory.length > MAX_PLAYBACK_HISTORY) {
+    playbackHistory.splice(0, playbackHistory.length - MAX_PLAYBACK_HISTORY);
+  }
+  for (const listener of speechEventListeners) {
+    try {
+      listener(event);
+    } catch {
+      // Telemetry listeners must never disrupt AAC speech
+    }
+  }
+}
+
+export function getLastPlaybackEvent(): SpeechPlaybackEvent | null {
+  return playbackHistory.length > 0
+    ? playbackHistory[playbackHistory.length - 1]
+    : null;
+}
+
+export function getPlaybackHistory(): SpeechPlaybackEvent[] {
+  return [...playbackHistory];
+}
+
+export function onSpeechEvent(
+  listener: (event: SpeechPlaybackEvent) => void
+): () => void {
+  speechEventListeners.add(listener);
+  return () => {
+    speechEventListeners.delete(listener);
+  };
+}
+
+export function getSpeechEngineState(): SpeechEngineState {
+  const activeStreams =
+    (activeBufferSource ? 1 : 0) +
+    (activeAudioEl ? 1 : 0) +
+    (activeUtterance ? 1 : 0);
+  return {
+    generation: speechGeneration,
+    isSpeaking: activeSpeechPlaying,
+    activeStreams,
+    memoryBufferCount: memoryBufferCache.size,
+    inFlightCount: inFlightAudioFetch.size,
+  };
+}
+
+// ── Shared Web Audio Context & iOS/Android Gesture Unlock ────────────────────
+
+function getAudioContextConstructor(): typeof AudioContext | null {
+  if (typeof window === "undefined") return null;
+  const ctor =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext })
+      .webkitAudioContext;
+  return ctor ?? null;
+}
+
+function getSharedAudioContext(): AudioContext | null {
+  const Ctor = getAudioContextConstructor();
+  if (!Ctor) return null;
+  if (!sharedAudioCtx || sharedAudioCtx.state === "closed") {
+    try {
+      sharedAudioCtx = new Ctor();
+    } catch {
+      return null;
+    }
+  }
+  return sharedAudioCtx;
+}
+
+/**
+ * Unlocks / resumes the shared AudioContext on the first user gesture so iOS
+ * Safari and Android Chrome never silently block audio playback.
+ */
+export function unlockAudioContext(): AudioContext | null {
+  const ctx = getSharedAudioContext();
+  if (!ctx) return null;
+  if (ctx.state === "suspended" && typeof ctx.resume === "function") {
+    try {
+      const p = ctx.resume();
+      if (p && typeof p.catch === "function") {
+        p.catch(() => {});
+      }
+    } catch {
+      // Ignore outside-gesture errors
+    }
+  }
+  return ctx;
+}
+
+function getPooledAudioElement(): HTMLAudioElement | null {
+  if (typeof window === "undefined" || typeof Audio === "undefined") {
+    return null;
+  }
+  if (!pooledAudioEl) {
+    try {
+      pooledAudioEl = new Audio();
+      pooledAudioEl.preload = "auto";
+    } catch {
+      return null;
+    }
+  }
+  return pooledAudioEl;
+}
+
+function ensureGlobalBootstrapListeners(): void {
+  if (typeof window === "undefined") return;
+
+  if (!audioUnlockListenersAttached && typeof window.addEventListener === "function") {
+    audioUnlockListenersAttached = true;
+    const handleFirstGesture = () => {
+      unlockAudioContext();
+    };
+    window.addEventListener("pointerdown", handleFirstGesture, {
+      capture: true,
+      passive: true,
+    });
+    window.addEventListener("touchstart", handleFirstGesture, {
+      capture: true,
+      passive: true,
+    });
+    window.addEventListener("keydown", handleFirstGesture, {
+      capture: true,
+      passive: true,
+    });
+  }
+
+  if (
+    !voicesListenerAttached &&
+    "speechSynthesis" in window &&
+    window.speechSynthesis
+  ) {
+    voicesListenerAttached = true;
+    try {
+      const initial = window.speechSynthesis.getVoices();
+      if (initial.length > 0) cachedVoices = initial;
+      window.speechSynthesis.addEventListener?.("voiceschanged", () => {
+        try {
+          const next = window.speechSynthesis.getVoices();
+          if (next.length > 0) cachedVoices = next;
+        } catch {
+          // Ignore
+        }
+      });
+    } catch {
+      // Ignore
+    }
+  }
+}
+
+ensureGlobalBootstrapListeners();
+
+// ── Atomic Stop-Before-Play ──────────────────────────────────────────────────
+
+function clearActivePlaybackResources(): void {
+  if (activeAbortController) {
+    try {
+      activeAbortController.abort();
+    } catch {
+      // Ignore
+    }
+    activeAbortController = null;
+  }
+
+  if (activeBufferSource) {
+    const src = activeBufferSource;
+    activeBufferSource = null;
+    src.onended = null;
+    try {
+      src.stop(0);
+    } catch {
+      // Already stopped
+    }
+    try {
+      src.disconnect();
+    } catch {
+      // Ignore
+    }
+  }
+
+  if (activeAudioEl) {
+    const el = activeAudioEl;
+    activeAudioEl = null;
+    el.onended = null;
+    el.onerror = null;
+    try {
+      el.pause();
+      el.currentTime = 0;
+    } catch {
+      // Ignore
+    }
+  }
+
+  if (activeUtterance) {
+    activeUtterance.onend = null;
+    activeUtterance.onerror = null;
+    activeUtterance = null;
+  }
+
+  if (typeof window !== "undefined" && "speechSynthesis" in window) {
+    try {
+      window.speechSynthesis.cancel();
+    } catch {
+      // Ignore
+    }
+  }
+
+  activeSpeechPlaying = false;
+}
+
+/**
+ * Immediately stops any active speech or clip playback so rapid AAC taps
+ * never overlap or stack.
+ */
+export function stopSpeaking(): void {
+  speechGeneration += 1;
+  clearActivePlaybackResources();
+}
+
+export function resetSpeechSession(): void {
+  stopSpeaking();
+}
+
+export function resetSpeechStateForTests(): void {
+  stopSpeaking();
+  memoryBufferCache.clear();
+  inFlightAudioFetch.clear();
+  playbackHistory.length = 0;
+  cachedVoices = [];
+  sharedAudioCtx = null;
+  pooledAudioEl = null;
+  audioUnlockListenersAttached = false;
+  voicesListenerAttached = false;
+  ensureGlobalBootstrapListeners();
+}
+
+/**
+ * Lightweight zero-network bootstrap kept for compatibility with workspace mount hooks.
+ */
+export async function initSpeechEngine(): Promise<{
+  staticAudioAvailable: boolean;
+  voiceId: string;
+}> {
+  ensureGlobalBootstrapListeners();
+  getAvailableVoices();
+  return {
+    staticAudioAvailable: true,
+    voiceId: STATIC_VOICE_CANONICAL_ID,
+  };
+}
+
+// ── L1 Memory Buffer Cache & Static MP3 Loader (Zero API Calls) ──────────────
+
+function setMemoryBuffer(audioUrl: string, buffer: AudioBuffer): void {
+  if (memoryBufferCache.has(audioUrl)) {
+    memoryBufferCache.delete(audioUrl);
+  }
+  memoryBufferCache.set(audioUrl, buffer);
+  while (memoryBufferCache.size > MAX_MEMORY_BUFFERS) {
+    const oldestKey = memoryBufferCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    memoryBufferCache.delete(oldestKey);
+  }
+}
+
+export function hasMemoryCachedAudioPath(audioPath: string): boolean {
+  return memoryBufferCache.has(audioPath);
+}
+
+async function fetchStaticArrayBuffer(
+  audioPath: string,
+  signal?: AbortSignal
+): Promise<{ bytes: ArrayBuffer; cacheStatus: "CACHE-API-HIT" | "STATIC-FETCH" } | null> {
+  if (typeof window === "undefined") return null;
+
+  // 1. Check Browser Cache API first for instant offline reads
+  if (typeof caches !== "undefined") {
+    try {
+      const cache = await caches.open(STATIC_AUDIO_CACHE);
+      const cached = await cache.match(audioPath);
+      if (cached && cached.ok) {
+        const bytes = await cached.arrayBuffer();
+        if (bytes.byteLength >= 512) {
+          return { bytes, cacheStatus: "CACHE-API-HIT" };
+        }
+      }
+    } catch {
+      // Cache API unavailable (e.g. private browsing) — continue to fetch
+    }
+  }
+
+  // 2. Fetch static MP3 asset (served from SW cache offline or static CDN online)
+  try {
+    const res = await fetch(audioPath, {
+      method: "GET",
+      cache: "force-cache",
+      signal,
+    });
+    if (!res.ok) return null;
+    const contentType = (res.headers.get("content-type") ?? "").toLowerCase();
+    if (contentType && !contentType.includes("audio") && !contentType.includes("octet-stream")) {
+      return null;
+    }
+
+    const bytes = await res.arrayBuffer();
+    if (bytes.byteLength < 512) return null;
+
+    if (typeof caches !== "undefined") {
+      try {
+        const cache = await caches.open(STATIC_AUDIO_CACHE);
+        await cache.put(
+          audioPath,
+          new Response(bytes.slice(0), {
+            status: 200,
+            headers: { "Content-Type": "audio/mpeg" },
+          })
+        );
+      } catch {
+        // Ignore storage quota errors
+      }
+    }
+
+    return { bytes, cacheStatus: "STATIC-FETCH" };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Loads and decodes a static MP3 into a Web Audio `AudioBuffer`, coalescing
+ * concurrent loads for the same path.
+ */
+export async function loadStaticAudioBuffer(
+  audioPath: string,
+  signal?: AbortSignal
+): Promise<{ buffer: AudioBuffer | null; cacheStatus: SpeechCacheStatus }> {
+  const cached = memoryBufferCache.get(audioPath);
+  if (cached) {
+    return { buffer: cached, cacheStatus: "MEM-BUFFER-HIT" };
+  }
+
+  const ctx = getSharedAudioContext();
+  if (!ctx || typeof ctx.decodeAudioData !== "function") {
+    return { buffer: null, cacheStatus: "STATIC-FETCH" };
+  }
+
+  const existing = inFlightAudioFetch.get(audioPath);
+  if (existing) {
+    const buf = await existing;
+    return { buffer: buf, cacheStatus: buf ? "MEM-BUFFER-HIT" : "STATIC-FETCH" };
+  }
+
+  let status: SpeechCacheStatus = "STATIC-FETCH";
+  const loader = (async (): Promise<AudioBuffer | null> => {
+    try {
+      const fetched = await fetchStaticArrayBuffer(audioPath, signal);
+      if (!fetched) return null;
+      status = fetched.cacheStatus;
+      const decoded = await ctx.decodeAudioData(fetched.bytes.slice(0));
+      if (!decoded || decoded.length <= 0) return null;
+      setMemoryBuffer(audioPath, decoded);
+      return decoded;
+    } catch {
+      return null;
+    } finally {
+      inFlightAudioFetch.delete(audioPath);
+    }
+  })();
+
+  inFlightAudioFetch.set(audioPath, loader);
+  const buffer = await loader;
+  return { buffer, cacheStatus: status };
+}
+
+// ── Web Audio Playback & Seamless Sentence Stitching ─────────────────────────
+
+function trimSilenceBounds(buffer: AudioBuffer): { start: number; end: number } {
+  if (typeof buffer.getChannelData !== "function" || buffer.length < 256) {
+    return { start: 0, end: buffer.length };
+  }
+  const data = buffer.getChannelData(0);
+  const threshold = 0.008;
+  let start = 0;
+  while (start < data.length && Math.abs(data[start]) < threshold) {
+    start++;
+  }
+  let end = data.length - 1;
+  while (end > start && Math.abs(data[end]) < threshold) {
+    end--;
+  }
+  const padStart = Math.round(buffer.sampleRate * 0.012);
+  const padEnd = Math.round(buffer.sampleRate * 0.03);
+  return {
+    start: Math.max(0, start - padStart),
+    end: Math.min(data.length, Math.max(start + 128, end + padEnd)),
+  };
+}
+
+function stitchAudioBuffers(
+  buffers: AudioBuffer[],
+  ctx: AudioContext
+): AudioBuffer | null {
+  if (buffers.length < 2 || typeof ctx.createBuffer !== "function") return null;
+
+  const sampleRate = buffers[0].sampleRate || 44100;
+  const channels = buffers[0].numberOfChannels || 1;
+  for (const b of buffers) {
+    if (
+      b.sampleRate !== sampleRate ||
+      b.length <= 0 ||
+      typeof b.getChannelData !== "function"
+    ) {
+      return null;
+    }
+  }
+
+  const slices = buffers.map((b) => ({
+    buf: b,
+    ...trimSilenceBounds(b),
+  }));
+
+  const gapSamples = Math.round(sampleRate * 0.025);
+  const crossfadeSamples = Math.round(sampleRate * 0.006);
+
+  let totalLength = 0;
+  for (let i = 0; i < slices.length; i++) {
+    totalLength += slices[i].end - slices[i].start;
+    if (i > 0) {
+      totalLength += gapSamples - crossfadeSamples;
+    }
+  }
+  if (totalLength <= 0) return null;
+
+  try {
+    const out = ctx.createBuffer(channels, totalLength, sampleRate);
+    for (let ch = 0; ch < channels; ch++) {
+      const outData = out.getChannelData(ch);
+      let writeOffset = 0;
+      for (let i = 0; i < slices.length; i++) {
+        const { buf, start, end } = slices[i];
+        const srcData = buf.getChannelData(Math.min(ch, buf.numberOfChannels - 1));
+        const len = end - start;
+        if (i === 0) {
+          outData.set(srcData.subarray(start, end), 0);
+          writeOffset = len;
+        } else {
+          const startPos = Math.max(0, writeOffset + gapSamples - crossfadeSamples);
+          for (let s = 0; s < len && startPos + s < outData.length; s++) {
+            const sample = srcData[start + s];
+            if (s < crossfadeSamples && startPos + s < writeOffset) {
+              const fadeIn = s / crossfadeSamples;
+              outData[startPos + s] =
+                outData[startPos + s] * (1 - fadeIn) + sample * fadeIn;
+            } else {
+              outData[startPos + s] = sample;
+            }
+          }
+          writeOffset = startPos + len;
+        }
+      }
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+async function playAudioBufferGuarded(
+  buffer: AudioBuffer,
+  gen: number,
+  meta: Omit<SpeechPlaybackEvent, "requestId" | "latencyMs" | "startedAt">,
+  tapTs: number,
+  playbackRate = 1.0,
+  onEnd?: () => void
+): Promise<boolean> {
+  if (gen !== speechGeneration) return false;
+  const ctx = unlockAudioContext();
+  if (!ctx) return false;
+
+  if (ctx.state === "suspended" && typeof ctx.resume === "function") {
+    try {
+      await ctx.resume();
+    } catch {
+      return false;
+    }
+  }
+  if (gen !== speechGeneration) return false;
+
+  try {
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    if (
+      src.playbackRate &&
+      typeof playbackRate === "number" &&
+      Number.isFinite(playbackRate)
+    ) {
+      src.playbackRate.value = Math.min(1.35, Math.max(0.65, playbackRate));
+    }
+    src.connect(ctx.destination);
+
+    activeBufferSource = src;
+    activeSpeechPlaying = true;
+
+    src.onended = () => {
+      if (activeBufferSource === src) {
+        activeBufferSource = null;
+        activeSpeechPlaying = false;
+      }
+      try {
+        src.disconnect();
+      } catch {
+        // Ignore
+      }
+      if (gen === speechGeneration) {
+        onEnd?.();
+      }
+    };
+
+    src.start(0);
+    recordPlaybackEvent({
+      ...meta,
+      requestId: gen,
+      latencyMs: Math.max(0, Math.round(nowMs() - tapTs)),
+      startedAt: Date.now(),
+    });
+    return true;
+  } catch {
+    activeBufferSource = null;
+    activeSpeechPlaying = false;
+    return false;
+  }
+}
+
+async function playHtmlAudioGuarded(
+  srcUrl: string,
+  gen: number,
+  meta: Omit<SpeechPlaybackEvent, "requestId" | "latencyMs" | "startedAt">,
+  tapTs: number,
+  playbackRate = 1.0,
+  onEnd?: () => void
+): Promise<boolean> {
+  if (gen !== speechGeneration) return false;
+  const el = getPooledAudioElement();
+  if (!el) return false;
+
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      resolve(ok);
+    };
+
+    el.onended = () => {
+      if (activeAudioEl === el) {
+        activeAudioEl = null;
+        activeSpeechPlaying = false;
+      }
+      if (gen === speechGeneration) {
+        onEnd?.();
+      }
+      finish(true);
+    };
+
+    el.onerror = () => {
+      if (activeAudioEl === el) {
+        activeAudioEl = null;
+        activeSpeechPlaying = false;
+      }
+      finish(false);
+    };
+
+    try {
+      el.pause();
+      el.currentTime = 0;
+      el.src = srcUrl;
+      el.playbackRate = Math.min(1.35, Math.max(0.65, playbackRate));
+      activeAudioEl = el;
+      activeSpeechPlaying = true;
+      const playPromise = el.play();
+      if (playPromise && typeof playPromise.then === "function") {
+        playPromise
+          .then(() => {
+            if (gen !== speechGeneration) {
+              try {
+                el.pause();
+              } catch {
+                // Ignore
+              }
+              finish(false);
+              return;
+            }
+            recordPlaybackEvent({
+              ...meta,
+              requestId: gen,
+              latencyMs: Math.max(0, Math.round(nowMs() - tapTs)),
+              startedAt: Date.now(),
+            });
+            finish(true);
+          })
+          .catch(() => {
+            if (activeAudioEl === el) {
+              activeAudioEl = null;
+              activeSpeechPlaying = false;
+            }
+            finish(false);
+          });
+      } else {
+        recordPlaybackEvent({
+          ...meta,
+          requestId: gen,
+          latencyMs: Math.max(0, Math.round(nowMs() - tapTs)),
+          startedAt: Date.now(),
+        });
+        finish(true);
+      }
+    } catch {
+      if (activeAudioEl === el) {
+        activeAudioEl = null;
+        activeSpeechPlaying = false;
+      }
+      finish(false);
+    }
+  });
+}
+
+// ── Quiet Graceful Device Speech Fallback (Only if Static File Missing/Fails) ─
 
 export function getAvailableVoices(): SpeechSynthesisVoice[] {
   if (typeof window === "undefined" || !("speechSynthesis" in window)) {
     return [];
   }
-  const voices = window.speechSynthesis.getVoices();
-  if (voices.length > 0) {
-    cachedVoices = voices;
+  ensureGlobalBootstrapListeners();
+  try {
+    const voices = window.speechSynthesis.getVoices();
+    if (voices && voices.length > 0) cachedVoices = voices;
+  } catch {
+    // Ignore
   }
   return cachedVoices;
 }
 
-function scoreDeviceVoice(
-  voice: SpeechSynthesisVoice,
-  locale: string,
-  personaPreferred: string[],
-  targetGender: "female" | "male"
-): number {
-  const name = voice.name.toLowerCase();
-  const lang = voice.lang.replace("_", "-").toLowerCase();
-  const targetLocale = locale.replace("_", "-").toLowerCase();
-  let score = 0;
-
-  if (lang === targetLocale || lang.startsWith(targetLocale)) {
-    score += 45;
-  } else if (
-    targetLocale === "en-gb" &&
-    (lang.startsWith("en-ie") || lang.startsWith("en-au") || lang.startsWith("en-scot"))
-  ) {
-    // Allow warm UK-adjacent Commonwealth/Irish voices (Moira, Karen) if OS lacks UK female voices
-    score += 24;
-  } else if (lang.startsWith("en")) {
-    score += 8;
-  } else {
-    return -100;
-  }
-
-  for (const bad of AVOID_VOICE_KEYWORDS) {
-    if (name.includes(bad)) score -= 60;
-  }
-
-  // Enforce gender match so female UK personas never collapse onto Daniel (male)
-  const looksFemale = FEMALE_VOICE_HINTS.some((kw) => name.includes(kw));
-  const looksMale =
-    !looksFemale && MALE_VOICE_HINTS.some((kw) => name.includes(kw));
-
-  if (targetGender === "female") {
-    if (looksFemale) score += 35;
-    if (looksMale) score -= 50;
-  } else {
-    if (looksMale) score += 35;
-    if (looksFemale) score -= 50;
-  }
-
-  // Highest priority: Apple Premium / Enhanced & Microsoft/Google Natural Neural voices
-  if (name.includes("premium")) score += 55;
-  if (name.includes("natural")) score += 50;
-  if (name.includes("enhanced")) score += 45;
-  if (name.includes("neural")) score += 45;
-
-  // Strongly prioritize exact persona-specific voices so each persona maps to a distinct voice!
-  for (let idx = 0; idx < personaPreferred.length; idx++) {
-    const pref = personaPreferred[idx].toLowerCase();
-    if (name === pref || name.startsWith(`${pref} (`) || name.includes(pref)) {
-      score += Math.max(20, 75 - idx * 6);
-      break;
-    }
-  }
-
-  // Penalize low-quality compact voices when enhanced ones exist
-  if (name.includes("compact")) score -= 20;
-
-  return score;
-}
-
 export function pickBestVoice(
-  locale = "en-GB",
+  locale = "en-US",
   preferredName?: string | null,
   personaId?: string | null
 ): SpeechSynthesisVoice | null {
   const voices = getAvailableVoices();
   if (!voices.length) return null;
 
-  if (preferredName) {
-    const exact = voices.find((v) => v.name === preferredName);
+  const persona = getPersonaById(personaId);
+  const trimmedPreferred = preferredName?.trim();
+  if (trimmedPreferred) {
+    const exact = voices.find((v) => v.name === trimmedPreferred);
     if (exact) return exact;
   }
 
-  const persona = getPersonaById(personaId);
-  const effectiveLocale = personaId ? persona.accent : locale;
-  const ranked = [...voices]
-    .map((v) => ({
-      voice: v,
-      score: scoreDeviceVoice(
-        v,
-        effectiveLocale,
-        persona.preferredDeviceVoices,
-        persona.gender
-      ),
-    }))
-    .sort((a, b) => b.score - a.score);
+  const effectiveLocale = resolveEffectiveLocale(persona.id, locale, null);
+  const targetLang = effectiveLocale.toLowerCase();
 
-  return ranked[0]?.voice ?? voices[0] ?? null;
+  let best: SpeechSynthesisVoice | null = null;
+  let bestScore = -Infinity;
+  for (const v of voices) {
+    const name = v.name.toLowerCase();
+    const lang = v.lang.replace("_", "-").toLowerCase();
+    let score = 0;
+    if (lang === targetLang || lang.startsWith(targetLang)) score += 40;
+    else if (lang.startsWith("en")) score += 10;
+    else continue;
+
+    if (AVOID_VOICE_KEYWORDS.some((kw) => name.includes(kw))) score -= 200;
+    for (let i = 0; i < persona.preferredDeviceVoices.length; i++) {
+      if (name.includes(persona.preferredDeviceVoices[i].toLowerCase())) {
+        score += 80 - i * 5;
+        break;
+      }
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      best = v;
+    }
+  }
+  return best ?? voices[0] ?? null;
 }
 
 export function describePersonaDeviceVoice(personaId: string): string | null {
@@ -222,211 +809,286 @@ export function describePersonaDeviceVoice(personaId: string): string | null {
   return voice ? `${voice.name} (${voice.lang})` : null;
 }
 
-export function stopSpeaking(): void {
-  if (typeof window === "undefined") return;
-  if (activeAudioEl) {
-    activeAudioEl.pause();
-    activeAudioEl.currentTime = 0;
-    activeAudioEl = null;
-  }
-  if ("speechSynthesis" in window) {
-    window.speechSynthesis.cancel();
-  }
-}
-
-function speakWithDeviceTts(text: string, opts: SpeechOptions = {}): void {
+function speakWithDeviceFallbackGuarded(
+  rawText: string,
+  opts: SpeechOptions,
+  gen: number,
+  tapTs: number
+): void {
+  if (gen !== speechGeneration) return;
   if (typeof window === "undefined" || !("speechSynthesis" in window)) {
     opts.onEnd?.();
     return;
   }
+
   const context = opts.context ?? "aac";
-  const prepared = prepareSpeechText(text, context);
+  const prepared = prepareSpeechText(rawText, context);
   if (!prepared) {
     opts.onEnd?.();
     return;
   }
 
-  window.speechSynthesis.cancel();
   const persona = getPersonaById(opts.voicePersona);
-  const ctxProsody = CONTEXT_PROSODY[context] ?? CONTEXT_PROSODY.aac;
+  const prosody = CONTEXT_PROSODY[context] ?? CONTEXT_PROSODY.aac;
 
-  const utterance = new SpeechSynthesisUtterance(prepared);
-  const locale = opts.locale ?? persona.accent ?? "en-GB";
-  utterance.lang = locale;
-
-  const baseRate = opts.rate ?? persona.deviceRate ?? 0.9;
-  const basePitch = opts.pitch ?? persona.devicePitch ?? 1.02;
-  utterance.rate = Math.min(1.4, Math.max(0.6, baseRate * ctxProsody.rateMultiplier));
-  utterance.pitch = Math.min(1.35, Math.max(0.75, basePitch + ctxProsody.pitchOffset));
-
-  const voice = pickBestVoice(locale, opts.voiceName, persona.id);
-  if (voice) {
-    utterance.voice = voice;
-  }
-  if (opts.onEnd) {
-    utterance.onend = opts.onEnd;
-    utterance.onerror = opts.onEnd;
-  }
-  window.speechSynthesis.speak(utterance);
-}
-
-async function playAudioBlobUrl(url: string, onEnd?: () => void): Promise<boolean> {
   try {
-    stopSpeaking();
-    const audio = new Audio(url);
-    activeAudioEl = audio;
-    audio.onended = () => {
-      if (activeAudioEl === audio) activeAudioEl = null;
-      onEnd?.();
-    };
-    audio.onerror = () => {
-      if (activeAudioEl === audio) activeAudioEl = null;
-      onEnd?.();
-    };
-    await audio.play();
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function fetchNeuralAudioUrl(
-  text: string,
-  opts: SpeechOptions
-): Promise<string | null> {
-  const persona = getPersonaById(opts.voicePersona);
-  const context = opts.context ?? "aac";
-  const locale = opts.locale === "en-US" ? "en-US" : "en-GB";
-  const prepared = prepareSpeechText(text, context);
-  const cacheKey = `${ACTIVE_VOICE_CONFIG.version}|${persona.id}|${context}|${locale}|${prepared.toLowerCase()}`;
-
-  // Tier 1: In-memory object URL (< 5 ms)
-  const memHit = memoryAudioUrlCache.get(cacheKey);
-  if (memHit) return memHit;
-
-  // Tier 2: Browser Cache API (works completely offline on tablets!)
-  const virtualUrl = `/__tts_cache/${encodeURIComponent(cacheKey)}`;
-  if (typeof caches !== "undefined") {
-    pruneLegacyTtsCaches();
-    try {
-      const cache = await caches.open(BROWSER_TTS_CACHE);
-      const match = await cache.match(virtualUrl);
-      if (match) {
-        const blob = await match.blob();
-        const objUrl = URL.createObjectURL(blob);
-        memoryAudioUrlCache.set(cacheKey, objUrl);
-        return objUrl;
-      }
-    } catch {
-      // Cache API unavailable in private browsing
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(prepared);
+    const voice = pickBestVoice(
+      opts.locale ?? persona.accent,
+      opts.voiceName,
+      persona.id
+    );
+    if (voice) {
+      utterance.voice = voice;
+      utterance.lang = voice.lang;
+    } else {
+      utterance.lang = opts.locale ?? persona.accent;
     }
-  }
 
-  // Skip network call temporarily if server reported no GEMINI_API_KEY
-  if (Date.now() < neuralUnavailableUntil) {
-    return null;
-  }
+    const baseRate = opts.rate ?? persona.deviceRate;
+    const basePitch = opts.pitch ?? persona.devicePitch;
+    utterance.rate = Math.min(1.4, Math.max(0.6, baseRate * prosody.rateMultiplier));
+    utterance.pitch = Math.min(1.4, Math.max(0.7, basePitch + prosody.pitchOffset));
 
-  // Tier 3: Authenticated /api/tts (checks Vercel Blob permanent cache -> Gemini 3.8 Flash TTS)
-  try {
-    const res = await fetch("/api/tts", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        text: prepared,
-        personaId: persona.id,
-        context,
-        locale,
-      }),
+    activeUtterance = utterance;
+    activeSpeechPlaying = true;
+
+    utterance.onend = () => {
+      if (activeUtterance === utterance) {
+        activeUtterance = null;
+        activeSpeechPlaying = false;
+      }
+      if (gen === speechGeneration) {
+        opts.onEnd?.();
+      }
+    };
+
+    utterance.onerror = () => {
+      if (activeUtterance === utterance) {
+        activeUtterance = null;
+        activeSpeechPlaying = false;
+      }
+      if (gen === speechGeneration) {
+        opts.onEnd?.();
+      }
+    };
+
+    window.speechSynthesis.speak(utterance);
+    recordPlaybackEvent({
+      requestId: gen,
+      text: rawText.trim(),
+      preparedText: prepared,
+      context,
+      personaId: persona.id,
+      engine: "device-speech",
+      voiceId: voice ? `device:${voice.name}` : "device:default",
+      cacheStatus: "DEVICE-FALLBACK",
+      latencyMs: Math.max(0, Math.round(nowMs() - tapTs)),
+      startedAt: Date.now(),
     });
+  } catch {
+    activeUtterance = null;
+    activeSpeechPlaying = false;
+    opts.onEnd?.();
+  }
+}
 
-    if (res.status === 503) {
-      const errData = (await res.json().catch(() => null)) as { reason?: string } | null;
-      // Only back off 5 minutes when GEMINI_API_KEY is missing; transient rate limits recover in 15s
-      const backoffMs = errData?.reason === "no_api_key" ? 5 * 60 * 1000 : 15 * 1000;
-      neuralUnavailableUntil = Date.now() + backoffMs;
-      return null;
+// ── Public Speech Playback API ───────────────────────────────────────────────
+
+function computeClipPlaybackRate(opts: SpeechOptions): number {
+  const persona = getPersonaById(opts.voicePersona);
+  if (typeof opts.rate !== "number" || !Number.isFinite(opts.rate)) return 1.0;
+  // Normalize around the child profile default (~0.92) so default sounds 1.0x natural Eve speed
+  const normalized = opts.rate / (persona.deviceRate || 0.9);
+  return Math.min(1.25, Math.max(0.75, normalized));
+}
+
+async function playStaticPathOrFallback(
+  audioPath: string,
+  text: string,
+  opts: SpeechOptions,
+  gen: number,
+  tapTs: number
+): Promise<void> {
+  const context = opts.context ?? "aac";
+  const persona = getPersonaById(opts.voicePersona);
+  const playbackRate = computeClipPlaybackRate(opts);
+
+  const controller = new AbortController();
+  activeAbortController = controller;
+
+  try {
+    // 1. Preferred Web Audio API path (sub-5ms when L1 cached, zero overlap)
+    const { buffer, cacheStatus } = await loadStaticAudioBuffer(
+      audioPath,
+      controller.signal
+    );
+    if (gen !== speechGeneration) return;
+
+    if (buffer) {
+      const ok = await playAudioBufferGuarded(
+        buffer,
+        gen,
+        {
+          text: text.trim(),
+          preparedText: text.trim(),
+          context,
+          personaId: persona.id,
+          engine: "static-webaudio",
+          voiceId: STATIC_VOICE_CANONICAL_ID,
+          cacheStatus,
+        },
+        tapTs,
+        playbackRate,
+        opts.onEnd
+      );
+      if (ok || gen !== speechGeneration) return;
     }
 
-    if (!res.ok) return null;
+    // 2. Pooled HTMLAudioElement fallback for browsers without Web Audio decode support
+    const htmlOk = await playHtmlAudioGuarded(
+      audioPath,
+      gen,
+      {
+        text: text.trim(),
+        preparedText: text.trim(),
+        context,
+        personaId: persona.id,
+        engine: "static-htmlaudio",
+        voiceId: STATIC_VOICE_CANONICAL_ID,
+        cacheStatus: "STATIC-FETCH",
+      },
+      tapTs,
+      playbackRate,
+      opts.onEnd
+    );
+    if (htmlOk || gen !== speechGeneration) return;
+  } catch {
+    // Quiet fallback below
+  } finally {
+    if (activeAbortController === controller) {
+      activeAbortController = null;
+    }
+  }
 
-    const blob = await res.blob();
-    if (typeof caches !== "undefined") {
-      try {
-        const cache = await caches.open(BROWSER_TTS_CACHE);
-        await cache.put(
-          virtualUrl,
-          new Response(blob, { headers: { "Content-Type": "audio/wav" } })
-        );
-      } catch {
-        // Ignore quota errors
+  // 3. Quiet graceful fallback to Web Speech API ONLY if static file failed to load
+  if (gen === speechGeneration) {
+    speakWithDeviceFallbackGuarded(text, opts, gen, tapTs);
+  }
+}
+
+async function playStitchedPathsOrFallback(
+  paths: string[],
+  text: string,
+  opts: SpeechOptions,
+  gen: number,
+  tapTs: number
+): Promise<void> {
+  const context = opts.context ?? "aac";
+  const persona = getPersonaById(opts.voicePersona);
+  const playbackRate = computeClipPlaybackRate(opts);
+  const ctx = unlockAudioContext();
+
+  const controller = new AbortController();
+  activeAbortController = controller;
+
+  try {
+    if (ctx) {
+      const results = await Promise.all(
+        paths.map((p) => loadStaticAudioBuffer(p, controller.signal))
+      );
+      if (gen !== speechGeneration) return;
+
+      const buffers = results
+        .map((r) => r.buffer)
+        .filter((b): b is AudioBuffer => b !== null);
+
+      if (buffers.length === paths.length) {
+        const stitched = stitchAudioBuffers(buffers, ctx);
+        if (stitched) {
+          const ok = await playAudioBufferGuarded(
+            stitched,
+            gen,
+            {
+              text: text.trim(),
+              preparedText: text.trim(),
+              context,
+              personaId: persona.id,
+              engine: "static-webaudio-stitched",
+              voiceId: STATIC_VOICE_CANONICAL_ID,
+              cacheStatus: "MEM-STITCH-HIT",
+            },
+            tapTs,
+            playbackRate,
+            opts.onEnd
+          );
+          if (ok || gen !== speechGeneration) return;
+        }
       }
     }
-
-    const objUrl = URL.createObjectURL(blob);
-    memoryAudioUrlCache.set(cacheKey, objUrl);
-    return objUrl;
   } catch {
-    return null;
+    // Fall through quietly to device fallback
+  } finally {
+    if (activeAbortController === controller) {
+      activeAbortController = null;
+    }
+  }
+
+  if (gen === speechGeneration) {
+    speakWithDeviceFallbackGuarded(text, opts, gen, tapTs);
   }
 }
 
 /**
- * Primary KindVoice speech entrypoint:
- * - In "device" mode (or if user explicitly picked a custom OS voice): uses upgraded Web Speech API immediately.
- * - In "auto" / "neural" mode: plays cached warm Neural TTS in < 20ms, or races uncached neural synthesis
- *   against a strict 950ms AAC safety timer so a child's voice NEVER stalls on slow Wi-Fi.
+ * Primary speech entry point used across every KindVoice screen.
+ * Plays pre-generated static ElevenLabs MP3 clips with zero runtime API calls,
+ * stop-before-play concurrency protection, mobile AudioContext unlock, and
+ * quiet fallback to `window.speechSynthesis` only if a clip is missing or fails.
  */
 export function speakText(text: string, opts: SpeechOptions = {}): void {
-  if (typeof window === "undefined") return;
   const clean = text.trim();
-  if (!clean) return;
-
-  stopSpeaking();
-
-  const engine = (opts.voiceEngine ?? "auto") as VoiceEngineMode;
-  const forceDevice = engine === "device" || Boolean(opts.voiceName);
-
-  if (forceDevice || Date.now() < neuralUnavailableUntil) {
-    speakWithDeviceTts(clean, opts);
+  if (!clean) {
+    opts.onEnd?.();
     return;
   }
 
-  let settled = false;
-  const timeoutMs =
-    engine === "neural" ? 8000 : Math.max(4500, ACTIVE_VOICE_CONFIG.maxAllowedLatencyMs);
-  const fallbackTimer = setTimeout(() => {
-    if (!settled) {
-      settled = true;
-      // Never leave a child waiting — speak immediately with upgraded device voice
-      // while neural audio finishes caching in the background for next tap!
-      speakWithDeviceTts(clean, opts);
-    }
-  }, timeoutMs);
+  const tapTs = nowMs();
+  stopSpeaking();
+  const gen = speechGeneration;
+  unlockAudioContext();
 
-  fetchNeuralAudioUrl(clean, opts)
-    .then(async (url) => {
-      clearTimeout(fallbackTimer);
-      if (settled) return;
-      settled = true;
-      if (url) {
-        const ok = await playAudioBlobUrl(url, opts.onEnd);
-        if (ok) return;
-      }
-      speakWithDeviceTts(clean, opts);
-    })
-    .catch(() => {
-      clearTimeout(fallbackTimer);
-      if (!settled) {
-        settled = true;
-        speakWithDeviceTts(clean, opts);
-      }
-    });
+  const context = opts.context ?? "aac";
+
+  // 1. Direct DB-provided `audioPath` (e.g. `tile.audioPath`)
+  if (isStaticAudioPath(opts.audioPath)) {
+    void playStaticPathOrFallback(opts.audioPath, clean, opts, gen, tapTs);
+    return;
+  }
+
+  // 2. Direct static manifest match (`/audio/<id>.mp3`)
+  const directPath = resolveStaticAudioPath(clean, context);
+  if (directPath) {
+    void playStaticPathOrFallback(directPath, clean, opts, gen, tapTs);
+    return;
+  }
+
+  // 3. Composed multi-word sentence stitched seamlessly from static MP3 clips
+  const stitchedPaths = resolveSentenceStaticAudioPaths(clean, context);
+  if (stitchedPaths && stitchedPaths.length >= 2) {
+    void playStitchedPathsOrFallback(stitchedPaths, clean, opts, gen, tapTs);
+    return;
+  }
+
+  // 4. Quiet fallback to browser speechSynthesis for uncatalogued freeform text
+  speakWithDeviceFallbackGuarded(clean, opts, gen, tapTs);
 }
 
 /**
- * Play a custom parent-recorded audio clip from private Blob API,
- * gracefully falling back to warm KindVoice TTS if playback fails or none exists.
+ * Speaks an AAC tile or diary card:
+ * 1. Parent-recorded custom audio clip (`audioPathname` in private Blob) if set
+ * 2. Pre-generated static Eve MP3 (`audioPath` from DB or static manifest)
+ * 3. Quiet `window.speechSynthesis` fallback only if audio fails to load
  */
 export async function speakTileAudio(
   audioPathname: string | null | undefined,
@@ -434,19 +1096,299 @@ export async function speakTileAudio(
   opts: SpeechOptions = {}
 ): Promise<void> {
   if (audioPathname && typeof window !== "undefined") {
-    const ok = await playAudioBlobUrl(
+    const tapTs = nowMs();
+    stopSpeaking();
+    const gen = speechGeneration;
+    unlockAudioContext();
+
+    // If a static `/audio/...` path was passed directly, route through static player
+    if (isStaticAudioPath(audioPathname)) {
+      await playStaticPathOrFallback(audioPathname, fallbackText, opts, gen, tapTs);
+      return;
+    }
+
+    const persona = getPersonaById(opts.voicePersona);
+    const context = opts.context ?? "aac";
+    const ok = await playHtmlAudioGuarded(
       `/api/media?pathname=${encodeURIComponent(audioPathname)}`,
+      gen,
+      {
+        text: fallbackText,
+        preparedText: fallbackText.trim(),
+        context,
+        personaId: persona.id,
+        engine: "custom-audio",
+        voiceId: `custom:${audioPathname}`,
+        cacheStatus: "CUSTOM",
+      },
+      tapTs,
+      1.0,
       opts.onEnd
     );
-    if (ok) return;
+    if (ok || gen !== speechGeneration) return;
   }
+
   speakText(fallbackText, opts);
 }
 
 /**
- * Gentle sensory-safe Web Audio API sounds for Phase 1 environmental listening
- * and soft positive reinforcement (never harsh buzzers!).
+ * Speaks an ordered sequence of AAC tiles from the sentence builder bar,
+ * stitching each tile's static `audioPath` MP3 cleanly in Eve's voice.
  */
+export function speakTileSequence(
+  items: Array<{ audioPath?: string | null; spokenText: string }>,
+  opts: SpeechOptions = {}
+): void {
+  if (items.length === 0) {
+    opts.onEnd?.();
+    return;
+  }
+
+  const fullText = items.map((t) => t.spokenText.trim()).filter(Boolean).join(" ");
+  if (!fullText) {
+    opts.onEnd?.();
+    return;
+  }
+
+  // If the exact composed sentence has its own dedicated clip, play it directly
+  const wholeMatch = resolveStaticAudioPath(fullText, opts.context ?? "aac");
+  if (wholeMatch) {
+    speakText(fullText, { ...opts, audioPath: wholeMatch });
+    return;
+  }
+
+  // Otherwise resolve each tile's DB `audioPath` (or manifest lookup) for seamless stitching
+  const paths: string[] = [];
+  for (const item of items) {
+    const p = isStaticAudioPath(item.audioPath)
+      ? item.audioPath
+      : resolveStaticAudioPath(item.spokenText, "aac");
+    if (!p) {
+      // Fall back to general sentence resolver / speechSynthesis
+      speakText(fullText, opts);
+      return;
+    }
+    paths.push(p);
+  }
+
+  if (paths.length === 1) {
+    speakText(fullText, { ...opts, audioPath: paths[0] });
+    return;
+  }
+
+  const tapTs = nowMs();
+  stopSpeaking();
+  const gen = speechGeneration;
+  unlockAudioContext();
+  void playStitchedPathsOrFallback(paths, fullText, opts, gen, tapTs);
+}
+
+// ── Sensory-Safe Environmental Web Audio Synth (Phase 1 Listening & Chimes) ──
+
+let activeSynthCleanup: (() => void) | null = null;
+
+export function stopEnvironmentalSynth(): void {
+  if (activeSynthCleanup) {
+    try {
+      activeSynthCleanup();
+    } catch {
+      // Ignore already-stopped nodes
+    }
+    activeSynthCleanup = null;
+  }
+}
+
+function scheduleEnvironmentalSynthNodes(
+  ctx: AudioContext,
+  type:
+    | "rain"
+    | "bird"
+    | "bell"
+    | "drum"
+    | "cat"
+    | "train"
+    | "waves"
+    | "clock"
+    | "chime-success"
+): void {
+  stopEnvironmentalSynth();
+
+  const now = ctx.currentTime + 0.015;
+  const master = ctx.createGain();
+  master.gain.setValueAtTime(1.0, now);
+  master.connect(ctx.destination);
+
+  const stoppables: Array<{ stop: () => void }> = [];
+  activeSynthCleanup = () => {
+    try {
+      master.gain.setValueAtTime(0.0001, ctx.currentTime);
+      master.disconnect();
+    } catch {
+      // Ignore
+    }
+    for (const node of stoppables) {
+      try {
+        node.stop();
+      } catch {
+        // Already stopped
+      }
+    }
+  };
+
+  if (type === "chime-success") {
+    [523.25, 659.25, 783.99].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, now + idx * 0.11);
+      gain.gain.setValueAtTime(0.001, now + idx * 0.11);
+      gain.gain.exponentialRampToValueAtTime(0.24, now + idx * 0.11 + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.11 + 0.45);
+      osc.connect(gain).connect(master);
+      osc.start(now + idx * 0.11);
+      osc.stop(now + idx * 0.11 + 0.5);
+      stoppables.push(osc);
+    });
+    return;
+  }
+
+  if (type === "bell") {
+    [
+      { freq: 587.33, offset: 0.0 },
+      { freq: 440.0, offset: 0.48 },
+    ].forEach(({ freq, offset }) => {
+      [
+        { mult: 1, amp: 0.3, decay: 0.85 },
+        { mult: 2, amp: 0.1, decay: 0.45 },
+      ].forEach(({ mult, amp, decay }) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(freq * mult, now + offset);
+        gain.gain.setValueAtTime(0.001, now + offset);
+        gain.gain.linearRampToValueAtTime(amp, now + offset + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + offset + decay);
+        osc.connect(gain).connect(master);
+        osc.start(now + offset);
+        osc.stop(now + offset + decay + 0.05);
+        stoppables.push(osc);
+      });
+    });
+    return;
+  }
+
+  if (type === "bird") {
+    [0, 0.38, 0.72].forEach((offset, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      const base = idx === 1 ? 1650 : 1450;
+      const peak = idx === 1 ? 2650 : 2350;
+      osc.frequency.setValueAtTime(base, now + offset);
+      osc.frequency.exponentialRampToValueAtTime(peak, now + offset + 0.11);
+      osc.frequency.exponentialRampToValueAtTime(base + 220, now + offset + 0.24);
+      gain.gain.setValueAtTime(0.001, now + offset);
+      gain.gain.linearRampToValueAtTime(0.28, now + offset + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.26);
+      osc.connect(gain).connect(master);
+      osc.start(now + offset);
+      osc.stop(now + offset + 0.28);
+      stoppables.push(osc);
+    });
+    return;
+  }
+
+  if (type === "drum") {
+    [0, 0.38, 0.76].forEach((offset) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(165, now + offset);
+      osc.frequency.exponentialRampToValueAtTime(58, now + offset + 0.24);
+      gain.gain.setValueAtTime(0.001, now + offset);
+      gain.gain.linearRampToValueAtTime(0.48, now + offset + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.28);
+      osc.connect(gain).connect(master);
+      osc.start(now + offset);
+      osc.stop(now + offset + 0.3);
+      stoppables.push(osc);
+    });
+    return;
+  }
+
+  if (type === "clock") {
+    [0, 0.34, 0.68, 1.02].forEach((offset, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(i % 2 === 0 ? 1100 : 840, now + offset);
+      gain.gain.setValueAtTime(0.001, now + offset);
+      gain.gain.linearRampToValueAtTime(0.32, now + offset + 0.006);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.08);
+      osc.connect(gain).connect(master);
+      osc.start(now + offset);
+      osc.stop(now + offset + 0.09);
+      stoppables.push(osc);
+    });
+    return;
+  }
+
+  const durationSec = 1.35;
+  const bufferSize = Math.max(1024, Math.floor(ctx.sampleRate * durationSec));
+  const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < bufferSize; i++) {
+    data[i] = Math.random() * 2 - 1;
+  }
+  const source = ctx.createBufferSource();
+  source.buffer = buffer;
+
+  const filter = ctx.createBiquadFilter();
+  if (type === "waves") {
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(280, now);
+    filter.frequency.linearRampToValueAtTime(680, now + 0.65);
+    filter.frequency.linearRampToValueAtTime(240, now + durationSec);
+  } else {
+    filter.type = "bandpass";
+    filter.frequency.setValueAtTime(1450, now);
+    filter.Q.setValueAtTime(0.65, now);
+  }
+
+  const gain = ctx.createGain();
+  const peakGain = type === "waves" ? 0.55 : 0.44;
+  gain.gain.setValueAtTime(0.001, now);
+  gain.gain.linearRampToValueAtTime(peakGain, now + 0.25);
+  gain.gain.linearRampToValueAtTime(peakGain * 0.85, now + 0.95);
+  gain.gain.linearRampToValueAtTime(0.001, now + durationSec);
+
+  source.connect(filter).connect(gain).connect(master);
+  source.start(now);
+  source.stop(now + durationSec + 0.02);
+  stoppables.push(source);
+
+  if (type === "rain") {
+    [0.14, 0.34, 0.52, 0.74, 0.92, 1.08].forEach((offset, idx) => {
+      const dropOsc = ctx.createOscillator();
+      const dropGain = ctx.createGain();
+      dropOsc.type = "sine";
+      const startFreq = 1550 + (idx % 3) * 260;
+      dropOsc.frequency.setValueAtTime(startFreq, now + offset);
+      dropOsc.frequency.exponentialRampToValueAtTime(
+        startFreq * 1.35,
+        now + offset + 0.045
+      );
+      dropGain.gain.setValueAtTime(0.001, now + offset);
+      dropGain.gain.linearRampToValueAtTime(0.14, now + offset + 0.008);
+      dropGain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.055);
+      dropOsc.connect(dropGain).connect(master);
+      dropOsc.start(now + offset);
+      dropOsc.stop(now + offset + 0.06);
+      stoppables.push(dropOsc);
+    });
+  }
+}
+
 export function playEnvironmentalSynth(
   type:
     | "rain"
@@ -460,126 +1402,26 @@ export function playEnvironmentalSynth(
     | "chime-success"
 ): void {
   if (typeof window === "undefined") return;
-  const AudioCtx =
-    window.AudioContext ||
-    (window as unknown as { webkitAudioContext?: typeof AudioContext })
-      .webkitAudioContext;
-  if (!AudioCtx) return;
+  const ctx = unlockAudioContext();
+  if (!ctx) return;
 
-  const ctx = new AudioCtx();
-  const now = ctx.currentTime;
-
-  const closeLater = (sec: number) => {
-    setTimeout(() => {
-      ctx.close().catch(() => {});
-    }, sec * 1000);
-  };
-
-  if (type === "chime-success") {
-    [523.25, 659.25, 783.99].forEach((freq, idx) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(freq, now + idx * 0.11);
-      gain.gain.setValueAtTime(0.001, now + idx * 0.11);
-      gain.gain.exponentialRampToValueAtTime(0.14, now + idx * 0.11 + 0.03);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.11 + 0.45);
-      osc.connect(gain).connect(ctx.destination);
-      osc.start(now + idx * 0.11);
-      osc.stop(now + idx * 0.11 + 0.5);
-    });
-    closeLater(1.1);
+  if (ctx.state === "running") {
+    scheduleEnvironmentalSynthNodes(ctx, type);
     return;
   }
 
-  if (type === "bell") {
-    [587.33, 440].forEach((freq, idx) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(freq, now + idx * 0.45);
-      gain.gain.setValueAtTime(0.18, now + idx * 0.45);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.45 + 0.9);
-      osc.connect(gain).connect(ctx.destination);
-      osc.start(now + idx * 0.45);
-      osc.stop(now + idx * 0.45 + 0.95);
-    });
-    closeLater(1.8);
-    return;
+  try {
+    const resumePromise = ctx.resume();
+    if (resumePromise && typeof resumePromise.then === "function") {
+      void resumePromise
+        .then(() => {
+          if (ctx.state === "running") {
+            scheduleEnvironmentalSynthNodes(ctx, type);
+          }
+        })
+        .catch(() => {});
+    }
+  } catch {
+    // Ignore
   }
-
-  if (type === "bird") {
-    [0, 0.35].forEach((offset) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(1400, now + offset);
-      osc.frequency.exponentialRampToValueAtTime(2200, now + offset + 0.12);
-      osc.frequency.exponentialRampToValueAtTime(1600, now + offset + 0.24);
-      gain.gain.setValueAtTime(0.001, now + offset);
-      gain.gain.linearRampToValueAtTime(0.12, now + offset + 0.04);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.26);
-      osc.connect(gain).connect(ctx.destination);
-      osc.start(now + offset);
-      osc.stop(now + offset + 0.28);
-    });
-    closeLater(1.0);
-    return;
-  }
-
-  if (type === "drum") {
-    [0, 0.38, 0.76].forEach((offset) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = "triangle";
-      osc.frequency.setValueAtTime(150, now + offset);
-      osc.frequency.exponentialRampToValueAtTime(55, now + offset + 0.22);
-      gain.gain.setValueAtTime(0.28, now + offset);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.26);
-      osc.connect(gain).connect(ctx.destination);
-      osc.start(now + offset);
-      osc.stop(now + offset + 0.28);
-    });
-    closeLater(1.4);
-    return;
-  }
-
-  if (type === "clock") {
-    [0, 0.4, 0.8, 1.2].forEach((offset, i) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = "triangle";
-      osc.frequency.setValueAtTime(i % 2 === 0 ? 900 : 720, now + offset);
-      gain.gain.setValueAtTime(0.14, now + offset);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.06);
-      osc.connect(gain).connect(ctx.destination);
-      osc.start(now + offset);
-      osc.stop(now + offset + 0.08);
-    });
-    closeLater(1.6);
-    return;
-  }
-
-  const bufferSize = ctx.sampleRate * 1.4;
-  const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-  const data = buffer.getChannelData(0);
-  for (let i = 0; i < bufferSize; i++) {
-    data[i] = Math.random() * 2 - 1;
-  }
-  const source = ctx.createBufferSource();
-  source.buffer = buffer;
-
-  const filter = ctx.createBiquadFilter();
-  filter.type = type === "waves" ? "lowpass" : "bandpass";
-  filter.frequency.setValueAtTime(type === "waves" ? 420 : 1200, now);
-
-  const gain = ctx.createGain();
-  gain.gain.setValueAtTime(0.001, now);
-  gain.gain.linearRampToValueAtTime(0.12, now + 0.4);
-  gain.gain.linearRampToValueAtTime(0.001, now + 1.35);
-
-  source.connect(filter).connect(gain).connect(ctx.destination);
-  source.start(now);
-  source.stop(now + 1.4);
-  closeLater(1.6);
 }

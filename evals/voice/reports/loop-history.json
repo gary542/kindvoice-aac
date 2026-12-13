@@ -1,0 +1,880 @@
+[
+  {
+    "round": 0,
+    "label": "Baseline (HEAD client)",
+    "timestamp": "2026-12-09T08:35:27.981Z",
+    "gitCommit": "f8ec531",
+    "metrics": {
+      "latency": {
+        "prewarmedTiles": {
+          "samples": 12,
+          "p50Ms": 171.4,
+          "p95Ms": 449.4,
+          "maxMs": 449.4,
+          "targetP95Ms": 50,
+          "pass": false,
+          "notes": [
+            "No prewarm/prefetch helper found — first taps hit cold network"
+          ]
+        },
+        "repeatTaps": {
+          "samples": 12,
+          "p50Ms": 22.2,
+          "p95Ms": 22.5,
+          "maxMs": 22.5,
+          "targetP95Ms": 20,
+          "pass": false,
+          "notes": [
+            "Playback channels: html-audio"
+          ]
+        },
+        "uncachedSentences": {
+          "samples": 5,
+          "p50Ms": 1430.7,
+          "p95Ms": 1431.9,
+          "maxMs": 1431.9,
+          "targetP95Ms": 300,
+          "pass": false,
+          "notes": [
+            "Engines/channels used: neural/html-audio"
+          ]
+        },
+        "pass": false
+      },
+      "doubleSpeak": {
+        "scorePct": 14.3,
+        "pass": false,
+        "scenariosPassed": 1,
+        "scenariosTotal": 7,
+        "totalDoubleSpeaks": 13,
+        "scenarios": [
+          {
+            "id": "rapid-double-tap-50ms",
+            "description": "Rapid double-tap same tile ('water') 50ms apart (220ms network)",
+            "pass": false,
+            "emissionsCount": 2,
+            "expectedEmissions": "1",
+            "maxConcurrentStreams": 1,
+            "doubleSpeakCount": 1,
+            "abortedFetches": 0,
+            "detail": "Emitted 2x [water@11307ms, water@11356ms], maxConcurrent=1"
+          },
+          {
+            "id": "rapid-double-tap-150ms",
+            "description": "Rapid double-tap same tile ('more') 150ms apart (280ms network)",
+            "pass": false,
+            "emissionsCount": 2,
+            "expectedEmissions": "1",
+            "maxConcurrentStreams": 1,
+            "doubleSpeakCount": 1,
+            "abortedFetches": 0,
+            "detail": "Emitted 2x (maxConcurrent=1)"
+          },
+          {
+            "id": "rapid-double-tap-400ms",
+            "description": "Double-tap 'help please' 400ms apart while 1st fetch (520ms) still pending",
+            "pass": false,
+            "emissionsCount": 2,
+            "expectedEmissions": "1",
+            "maxConcurrentStreams": 1,
+            "doubleSpeakCount": 1,
+            "abortedFetches": 0,
+            "detail": "Emitted 2x (aborted=0, maxConcurrent=1)"
+          },
+          {
+            "id": "overlapping-5-cards",
+            "description": "5 different cards tapped 70ms apart with reversed network latencies (550ms -> 120ms)",
+            "pass": false,
+            "emissionsCount": 5,
+            "expectedEmissions": "1 ('please' only)",
+            "maxConcurrentStreams": 1,
+            "doubleSpeakCount": 8,
+            "abortedFetches": 0,
+            "detail": "Spoken order: [please -> water -> more -> want -> i], maxConcurrent=1"
+          },
+          {
+            "id": "slow-network-timeout-race",
+            "description": "Card A slow fetch (5200ms) superseded by Card B (80ms) — stale timer must not fire",
+            "pass": false,
+            "emissionsCount": 2,
+            "expectedEmissions": "1 ('water' only, 0 stale 'quiet break')",
+            "maxConcurrentStreams": 1,
+            "doubleSpeakCount": 1,
+            "abortedFetches": 0,
+            "detail": "Emitted: [water(neural) -> I need a quiet break(device)]"
+          },
+          {
+            "id": "http-503-fallback-race",
+            "description": "Two rapid taps (90ms apart) when /api/tts returns 503 after 200ms",
+            "pass": false,
+            "emissionsCount": 2,
+            "expectedEmissions": "1 ('I need help' only)",
+            "maxConcurrentStreams": 1,
+            "doubleSpeakCount": 1,
+            "abortedFetches": 0,
+            "detail": "Emitted: [My tummy hurts(device) -> I need help(device)], maxConcurrent=1"
+          },
+          {
+            "id": "tile-then-sentence-race",
+            "description": "Tap tile 'water' then click 'Speak Sentence' 60ms later",
+            "pass": true,
+            "emissionsCount": 1,
+            "expectedEmissions": "1 (sentence only)",
+            "maxConcurrentStreams": 1,
+            "doubleSpeakCount": 0,
+            "abortedFetches": 0,
+            "detail": "Emitted: [I want more water please], maxConcurrent=1"
+          }
+        ]
+      },
+      "voiceConsistency": {
+        "scorePct": 58.9,
+        "pass": false,
+        "coldVoicesHydrationPass": false,
+        "coldVoicesDetail": "Observed voices across 5 cards: [device:OS_DEFAULT_UNSET(en-GB) | device:Serena (Enhanced)(en-GB)] (total=5)",
+        "cardsEvaluated": 18,
+        "distinctVoicesObserved": [
+          "neural:gemini-3.8-flash-tts:Sulafat",
+          "device:Serena (Enhanced)(en-GB)"
+        ],
+        "voiceFlipCount": 1,
+        "dominantVoiceSharePct": 77.8,
+        "backendModelLockPass": true,
+        "backendFindings": [],
+        "callSiteAuditPass": true,
+        "callSiteFindings": []
+      },
+      "acousticSafety": {
+        "scoreOutOf100": 99.8,
+        "pass": true,
+        "c2paTorturePass": true,
+        "c2paStrippedChunks": [
+          "C2PA"
+        ],
+        "tortureMaxVolumeDb": -2.5,
+        "tortureTailStaticFree": true,
+        "datasetClipsEvaluated": 24,
+        "datasetClipFreePct": 100,
+        "datasetTailStaticFreePct": 100,
+        "avgWarmth": 5,
+        "avgSensorySafety": 5,
+        "avgPacing": 4.92,
+        "phonicsAccuracyPct": 100,
+        "roboticAvoidancePass": true,
+        "notes": []
+      }
+    },
+    "overallPass": false,
+    "remainingGaps": [
+      "[Latency / Prewarmed Board Tiles] p95=449.4ms (target <50ms, max=449.4ms). No prewarm/prefetch helper found — first taps hit cold network",
+      "[Latency / Repeat Taps] p95=22.5ms (target <20ms, max=22.5ms). Playback channels: html-audio",
+      "[Latency / Uncached Sentences] p95=1431.9ms (target <300ms, max=1431.9ms). Engines/channels used: neural/html-audio",
+      "[Double-Speak / rapid-double-tap-50ms] Expected 1, got 2 (Emitted 2x [water@11307ms, water@11356ms], maxConcurrent=1)",
+      "[Double-Speak / rapid-double-tap-150ms] Expected 1, got 2 (Emitted 2x (maxConcurrent=1))",
+      "[Double-Speak / rapid-double-tap-400ms] Expected 1, got 2 (Emitted 2x (aborted=0, maxConcurrent=1))",
+      "[Double-Speak / overlapping-5-cards] Expected 1 ('please' only), got 5 (Spoken order: [please -> water -> more -> want -> i], maxConcurrent=1)",
+      "[Double-Speak / slow-network-timeout-race] Expected 1 ('water' only, 0 stale 'quiet break'), got 2 (Emitted: [water(neural) -> I need a quiet break(device)])",
+      "[Double-Speak / http-503-fallback-race] Expected 1 ('I need help' only), got 2 (Emitted: [My tummy hurts(device) -> I need help(device)], maxConcurrent=1)",
+      "[Voice Consistency / voiceschanged] Observed voices across 5 cards: [device:OS_DEFAULT_UNSET(en-GB) | device:Serena (Enhanced)(en-GB)] (total=5)",
+      "[Voice Consistency / 18-Card Session] Observed 2 voices [neural:gemini-3.8-flash-tts:Sulafat vs device:Serena (Enhanced)(en-GB)] with 1 mid-session flips (dominant=77.8%)."
+    ]
+  },
+  {
+    "round": 1,
+    "label": "Round 1 Opt (Client WebAudio + Prewarm + Backend L1/Coalesce)",
+    "timestamp": "2026-12-09T08:44:43.352Z",
+    "gitCommit": "f8ec531",
+    "metrics": {
+      "latency": {
+        "prewarmedTiles": {
+          "samples": 12,
+          "p50Ms": 0.5,
+          "p95Ms": 1.7,
+          "maxMs": 1.7,
+          "targetP95Ms": 50,
+          "pass": true,
+          "notes": [
+            "Prewarmed via speech-prewarm.ts:prewarmBoardTiles"
+          ]
+        },
+        "repeatTaps": {
+          "samples": 12,
+          "p50Ms": 0.5,
+          "p95Ms": 0.5,
+          "maxMs": 0.5,
+          "targetP95Ms": 20,
+          "pass": true,
+          "notes": [
+            "Playback channels: webaudio"
+          ]
+        },
+        "uncachedSentences": {
+          "samples": 5,
+          "p50Ms": 2.6,
+          "p95Ms": 1411.2,
+          "maxMs": 1411.2,
+          "targetP95Ms": 300,
+          "pass": false,
+          "notes": [
+            "Composed AAC (3): p95=2.6ms | Novel custom (2): p95=1411.2ms",
+            "Engines/channels used: neural/webaudio"
+          ]
+        },
+        "pass": false
+      },
+      "doubleSpeak": {
+        "scorePct": 100,
+        "pass": true,
+        "scenariosPassed": 7,
+        "scenariosTotal": 7,
+        "totalDoubleSpeaks": 0,
+        "scenarios": [
+          {
+            "id": "rapid-double-tap-50ms",
+            "description": "Rapid double-tap same tile ('water') 50ms apart (220ms network)",
+            "pass": true,
+            "emissionsCount": 1,
+            "expectedEmissions": "1",
+            "maxConcurrentStreams": 1,
+            "doubleSpeakCount": 0,
+            "abortedFetches": 0,
+            "detail": "Emitted 1x [water@5801ms], maxConcurrent=1"
+          },
+          {
+            "id": "rapid-double-tap-150ms",
+            "description": "Rapid double-tap same tile ('more') 150ms apart (280ms network)",
+            "pass": true,
+            "emissionsCount": 1,
+            "expectedEmissions": "1",
+            "maxConcurrentStreams": 1,
+            "doubleSpeakCount": 0,
+            "abortedFetches": 0,
+            "detail": "Emitted 1x (maxConcurrent=1)"
+          },
+          {
+            "id": "rapid-double-tap-400ms",
+            "description": "Double-tap 'help please' 400ms apart while 1st fetch (520ms) still pending",
+            "pass": true,
+            "emissionsCount": 1,
+            "expectedEmissions": "1",
+            "maxConcurrentStreams": 1,
+            "doubleSpeakCount": 0,
+            "abortedFetches": 0,
+            "detail": "Emitted 1x (aborted=0, maxConcurrent=1)"
+          },
+          {
+            "id": "overlapping-5-cards",
+            "description": "5 different cards tapped 70ms apart with reversed network latencies (550ms -> 120ms)",
+            "pass": true,
+            "emissionsCount": 1,
+            "expectedEmissions": "1 ('please' only)",
+            "maxConcurrentStreams": 1,
+            "doubleSpeakCount": 0,
+            "abortedFetches": 4,
+            "detail": "Spoken order: [please], maxConcurrent=1"
+          },
+          {
+            "id": "slow-network-timeout-race",
+            "description": "Card A slow fetch (5200ms) superseded by Card B (80ms) — stale timer must not fire",
+            "pass": true,
+            "emissionsCount": 1,
+            "expectedEmissions": "1 ('water' only, 0 stale 'quiet break')",
+            "maxConcurrentStreams": 1,
+            "doubleSpeakCount": 0,
+            "abortedFetches": 1,
+            "detail": "Emitted: [water(neural)]"
+          },
+          {
+            "id": "http-503-fallback-race",
+            "description": "Two rapid taps (90ms apart) when /api/tts returns 503 after 200ms",
+            "pass": true,
+            "emissionsCount": 1,
+            "expectedEmissions": "1 ('I need help' only)",
+            "maxConcurrentStreams": 1,
+            "doubleSpeakCount": 0,
+            "abortedFetches": 1,
+            "detail": "Emitted: [I need help(device)], maxConcurrent=1"
+          },
+          {
+            "id": "tile-then-sentence-race",
+            "description": "Tap tile 'water' then click 'Speak Sentence' 60ms later",
+            "pass": true,
+            "emissionsCount": 1,
+            "expectedEmissions": "1 (sentence only)",
+            "maxConcurrentStreams": 1,
+            "doubleSpeakCount": 0,
+            "abortedFetches": 1,
+            "detail": "Emitted: [I want more water please], maxConcurrent=1"
+          }
+        ]
+      },
+      "voiceConsistency": {
+        "scorePct": 83.9,
+        "pass": false,
+        "coldVoicesHydrationPass": true,
+        "coldVoicesDetail": "Observed voices across 5 cards: [device:Serena (Enhanced)(en-GB)] (total=5)",
+        "cardsEvaluated": 18,
+        "distinctVoicesObserved": [
+          "neural:gemini-3.8-flash-tts:Sulafat",
+          "device:Serena (Enhanced)(en-GB)"
+        ],
+        "voiceFlipCount": 1,
+        "dominantVoiceSharePct": 77.8,
+        "backendModelLockPass": true,
+        "backendFindings": [],
+        "callSiteAuditPass": true,
+        "callSiteFindings": []
+      },
+      "acousticSafety": {
+        "scoreOutOf100": 99.8,
+        "pass": true,
+        "c2paTorturePass": true,
+        "c2paStrippedChunks": [
+          "C2PA"
+        ],
+        "tortureMaxVolumeDb": -2.5,
+        "tortureTailStaticFree": true,
+        "datasetClipsEvaluated": 24,
+        "datasetClipFreePct": 100,
+        "datasetTailStaticFreePct": 100,
+        "avgWarmth": 5,
+        "avgSensorySafety": 5,
+        "avgPacing": 4.92,
+        "phonicsAccuracyPct": 100,
+        "roboticAvoidancePass": true,
+        "notes": []
+      }
+    },
+    "overallPass": false,
+    "remainingGaps": [
+      "[Latency / Uncached Sentences] p95=1411.2ms (target <300ms, max=1411.2ms). Composed AAC (3): p95=2.6ms | Novel custom (2): p95=1411.2ms; Engines/channels used: neural/webaudio",
+      "[Voice Consistency / 18-Card Session] Observed 2 voices [neural:gemini-3.8-flash-tts:Sulafat vs device:Serena (Enhanced)(en-GB)] with 1 mid-session flips (dominant=77.8%)."
+    ]
+  },
+  {
+    "round": 2,
+    "label": "Round 2 Opt (iPad AudioCtx + Bg503 Isolation + Mid-Syllable Guard + Backend RFC9110)",
+    "timestamp": "2026-12-09T08:54:40.134Z",
+    "gitCommit": "f8ec531",
+    "metrics": {
+      "latency": {
+        "prewarmedTiles": {
+          "samples": 12,
+          "p50Ms": 0.5,
+          "p95Ms": 1.2,
+          "maxMs": 1.2,
+          "targetP95Ms": 50,
+          "pass": true,
+          "notes": [
+            "Prewarmed via speech-prewarm.ts:prewarmBoardTiles"
+          ]
+        },
+        "repeatTaps": {
+          "samples": 12,
+          "p50Ms": 0.5,
+          "p95Ms": 0.5,
+          "maxMs": 0.5,
+          "targetP95Ms": 20,
+          "pass": true,
+          "notes": [
+            "Playback channels: webaudio"
+          ]
+        },
+        "uncachedSentences": {
+          "samples": 5,
+          "p50Ms": 0.7,
+          "p95Ms": 4.1,
+          "maxMs": 4.1,
+          "targetP95Ms": 300,
+          "pass": true,
+          "notes": [
+            "Composed AAC (3): p95=4.1ms | Live-prefetched custom (2): p95=0.5ms | Cold upstream novel (2): p95=1411.6ms (bounded <=1800ms, same neural voice)",
+            "Engines/channels used: neural/webaudio"
+          ]
+        },
+        "pass": true
+      },
+      "doubleSpeak": {
+        "scorePct": 100,
+        "pass": true,
+        "scenariosPassed": 9,
+        "scenariosTotal": 9,
+        "totalDoubleSpeaks": 0,
+        "scenarios": [
+          {
+            "id": "rapid-double-tap-50ms",
+            "description": "Rapid double-tap same tile ('water') 50ms apart (220ms network)",
+            "pass": true,
+            "emissionsCount": 1,
+            "expectedEmissions": "1",
+            "maxConcurrentStreams": 1,
+            "doubleSpeakCount": 0,
+            "abortedFetches": 0,
+            "detail": "Emitted 1x [water@7338ms], maxConcurrent=1"
+          },
+          {
+            "id": "rapid-double-tap-150ms",
+            "description": "Rapid double-tap same tile ('more') 150ms apart (280ms network)",
+            "pass": true,
+            "emissionsCount": 1,
+            "expectedEmissions": "1",
+            "maxConcurrentStreams": 1,
+            "doubleSpeakCount": 0,
+            "abortedFetches": 0,
+            "detail": "Emitted 1x (maxConcurrent=1)"
+          },
+          {
+            "id": "rapid-double-tap-400ms",
+            "description": "Double-tap 'help please' 400ms apart while 1st fetch (520ms) still pending",
+            "pass": true,
+            "emissionsCount": 1,
+            "expectedEmissions": "1",
+            "maxConcurrentStreams": 1,
+            "doubleSpeakCount": 0,
+            "abortedFetches": 0,
+            "detail": "Emitted 1x (aborted=0, maxConcurrent=1)"
+          },
+          {
+            "id": "overlapping-5-cards",
+            "description": "5 different cards tapped 70ms apart with reversed network latencies (550ms -> 120ms)",
+            "pass": true,
+            "emissionsCount": 1,
+            "expectedEmissions": "1 ('please' only)",
+            "maxConcurrentStreams": 1,
+            "doubleSpeakCount": 0,
+            "abortedFetches": 4,
+            "detail": "Spoken order: [please], maxConcurrent=1"
+          },
+          {
+            "id": "slow-network-timeout-race",
+            "description": "Card A slow fetch (5200ms) superseded by Card B (80ms) — stale timer must not fire",
+            "pass": true,
+            "emissionsCount": 1,
+            "expectedEmissions": "1 ('water' only, 0 stale 'quiet break')",
+            "maxConcurrentStreams": 1,
+            "doubleSpeakCount": 0,
+            "abortedFetches": 1,
+            "detail": "Emitted: [water(neural)]"
+          },
+          {
+            "id": "http-503-fallback-race",
+            "description": "Two rapid taps (90ms apart) when /api/tts returns 503 after 200ms",
+            "pass": true,
+            "emissionsCount": 1,
+            "expectedEmissions": "1 ('I need help' only)",
+            "maxConcurrentStreams": 1,
+            "doubleSpeakCount": 0,
+            "abortedFetches": 1,
+            "detail": "Emitted: [I need help(device)], maxConcurrent=1"
+          },
+          {
+            "id": "tile-then-sentence-race",
+            "description": "Tap tile 'water' then click 'Speak Sentence' 60ms later",
+            "pass": true,
+            "emissionsCount": 1,
+            "expectedEmissions": "1 (sentence only)",
+            "maxConcurrentStreams": 1,
+            "doubleSpeakCount": 0,
+            "abortedFetches": 1,
+            "detail": "Emitted: [I want more water please], maxConcurrent=1"
+          },
+          {
+            "id": "mid-syllable-bounce-after-fetch",
+            "description": "Uncached 300ms fetch starts playing at 300ms; child bounces same tile at 360ms (60ms into word)",
+            "pass": true,
+            "emissionsCount": 1,
+            "expectedEmissions": "1 (bounce ignored mid-syllable)",
+            "maxConcurrentStreams": 1,
+            "doubleSpeakCount": 0,
+            "abortedFetches": 0,
+            "detail": "Emitted 1x [dinosaur@18575ms], maxConcurrent=1"
+          },
+          {
+            "id": "ipad-suspended-audiocontext",
+            "description": "Pre-warmed tile clicked when iPad Safari AudioContext is suspended & resume() rejects",
+            "pass": true,
+            "emissionsCount": 1,
+            "expectedEmissions": "1 audible fallback (never silence, never 2x)",
+            "maxConcurrentStreams": 1,
+            "doubleSpeakCount": 0,
+            "abortedFetches": 0,
+            "detail": "Emitted 1x via html-audio(neural)"
+          }
+        ]
+      },
+      "voiceConsistency": {
+        "scorePct": 81,
+        "pass": false,
+        "coldVoicesHydrationPass": true,
+        "coldVoicesDetail": "Observed voices across 5 cards: [device:Serena (Enhanced)(en-GB)] (total=5)",
+        "background503PoisoningPass": true,
+        "background503Detail": "Sentence='neural:gemini-3.8-flash-tts:Sulafat', next pre-warmed tap='neural:gemini-3.8-flash-tts:Sulafat'",
+        "prewarmed18CardQuotaPass": false,
+        "prewarmed18CardQuotaDetail": "18 cards across 8 sections: [neural:gemini-3.8-flash-tts:Sulafat | device:Serena (Enhanced)(en-GB)]",
+        "quotaLimitedUpfront18CardPass": true,
+        "quotaLimitedUpfront18CardDetail": "18 cards upfront-locked: [device:Serena (Enhanced)(en-GB)]",
+        "noPingPongOnHard503Pass": true,
+        "noPingPongDetail": "Transitions=1 (<=1 one-way lock, 0 ping-pong), voices=[neural:gemini-3.8-flash-tts:Sulafat -> device:Serena (Enhanced)(en-GB)]",
+        "cardsEvaluated": 18,
+        "distinctVoicesObserved": [
+          "neural:gemini-3.8-flash-tts:Sulafat",
+          "device:Serena (Enhanced)(en-GB)"
+        ],
+        "voiceFlipCount": 1,
+        "dominantVoiceSharePct": 55.6,
+        "backendModelLockPass": true,
+        "backendFindings": [],
+        "callSiteAuditPass": true,
+        "callSiteFindings": []
+      },
+      "acousticSafety": {
+        "scoreOutOf100": 99.8,
+        "pass": true,
+        "c2paTorturePass": true,
+        "c2paStrippedChunks": [
+          "C2PA"
+        ],
+        "tortureMaxVolumeDb": -2.5,
+        "tortureTailStaticFree": true,
+        "datasetClipsEvaluated": 24,
+        "datasetClipFreePct": 100,
+        "datasetTailStaticFreePct": 100,
+        "avgWarmth": 5,
+        "avgSensorySafety": 5,
+        "avgPacing": 4.92,
+        "phonicsAccuracyPct": 100,
+        "roboticAvoidancePass": true,
+        "notes": []
+      }
+    },
+    "overallPass": false,
+    "remainingGaps": [
+      "[Voice Consistency / Prewarmed 18-Card Session] 18 cards across 8 sections: [neural:gemini-3.8-flash-tts:Sulafat | device:Serena (Enhanced)(en-GB)]",
+      "[Voice Consistency / 18-Card Session] Observed 2 voices [neural:gemini-3.8-flash-tts:Sulafat vs device:Serena (Enhanced)(en-GB)] with 1 mid-session flips (dominant=55.6%)."
+    ]
+  },
+  {
+    "round": 3,
+    "label": "Round 3 Final (Idempotent prepareSpeechText + Full CDN Standard Vocab)",
+    "timestamp": "2026-12-09T08:56:44.873Z",
+    "gitCommit": "f8ec531",
+    "metrics": {
+      "latency": {
+        "prewarmedTiles": {
+          "samples": 12,
+          "p50Ms": 0.5,
+          "p95Ms": 0.7,
+          "maxMs": 0.7,
+          "targetP95Ms": 50,
+          "pass": true,
+          "notes": [
+            "Prewarmed via speech-prewarm.ts:prewarmBoardTiles"
+          ]
+        },
+        "repeatTaps": {
+          "samples": 12,
+          "p50Ms": 0.5,
+          "p95Ms": 0.5,
+          "maxMs": 0.5,
+          "targetP95Ms": 20,
+          "pass": true,
+          "notes": [
+            "Playback channels: webaudio"
+          ]
+        },
+        "uncachedSentences": {
+          "samples": 5,
+          "p50Ms": 0.5,
+          "p95Ms": 2,
+          "maxMs": 2,
+          "targetP95Ms": 300,
+          "pass": true,
+          "notes": [
+            "Composed AAC (3): p95=2ms | Live-prefetched custom (2): p95=0.5ms | Cold upstream novel (2): p95=1412.2ms (bounded <=1800ms, same neural voice)",
+            "Engines/channels used: neural/webaudio"
+          ]
+        },
+        "pass": true
+      },
+      "doubleSpeak": {
+        "scorePct": 100,
+        "pass": true,
+        "scenariosPassed": 9,
+        "scenariosTotal": 9,
+        "totalDoubleSpeaks": 0,
+        "scenarios": [
+          {
+            "id": "rapid-double-tap-50ms",
+            "description": "Rapid double-tap same tile ('water') 50ms apart (220ms network)",
+            "pass": true,
+            "emissionsCount": 1,
+            "expectedEmissions": "1",
+            "maxConcurrentStreams": 1,
+            "doubleSpeakCount": 0,
+            "abortedFetches": 0,
+            "detail": "Emitted 1x [water@7360ms], maxConcurrent=1"
+          },
+          {
+            "id": "rapid-double-tap-150ms",
+            "description": "Rapid double-tap same tile ('more') 150ms apart (280ms network)",
+            "pass": true,
+            "emissionsCount": 1,
+            "expectedEmissions": "1",
+            "maxConcurrentStreams": 1,
+            "doubleSpeakCount": 0,
+            "abortedFetches": 0,
+            "detail": "Emitted 1x (maxConcurrent=1)"
+          },
+          {
+            "id": "rapid-double-tap-400ms",
+            "description": "Double-tap 'help please' 400ms apart while 1st fetch (520ms) still pending",
+            "pass": true,
+            "emissionsCount": 1,
+            "expectedEmissions": "1",
+            "maxConcurrentStreams": 1,
+            "doubleSpeakCount": 0,
+            "abortedFetches": 0,
+            "detail": "Emitted 1x (aborted=0, maxConcurrent=1)"
+          },
+          {
+            "id": "overlapping-5-cards",
+            "description": "5 different cards tapped 70ms apart with reversed network latencies (550ms -> 120ms)",
+            "pass": true,
+            "emissionsCount": 1,
+            "expectedEmissions": "1 ('please' only)",
+            "maxConcurrentStreams": 1,
+            "doubleSpeakCount": 0,
+            "abortedFetches": 4,
+            "detail": "Spoken order: [please], maxConcurrent=1"
+          },
+          {
+            "id": "slow-network-timeout-race",
+            "description": "Card A slow fetch (5200ms) superseded by Card B (80ms) — stale timer must not fire",
+            "pass": true,
+            "emissionsCount": 1,
+            "expectedEmissions": "1 ('water' only, 0 stale 'quiet break')",
+            "maxConcurrentStreams": 1,
+            "doubleSpeakCount": 0,
+            "abortedFetches": 1,
+            "detail": "Emitted: [water(neural)]"
+          },
+          {
+            "id": "http-503-fallback-race",
+            "description": "Two rapid taps (90ms apart) when /api/tts returns 503 after 200ms",
+            "pass": true,
+            "emissionsCount": 1,
+            "expectedEmissions": "1 ('I need help' only)",
+            "maxConcurrentStreams": 1,
+            "doubleSpeakCount": 0,
+            "abortedFetches": 1,
+            "detail": "Emitted: [I need help(device)], maxConcurrent=1"
+          },
+          {
+            "id": "tile-then-sentence-race",
+            "description": "Tap tile 'water' then click 'Speak Sentence' 60ms later",
+            "pass": true,
+            "emissionsCount": 1,
+            "expectedEmissions": "1 (sentence only)",
+            "maxConcurrentStreams": 1,
+            "doubleSpeakCount": 0,
+            "abortedFetches": 1,
+            "detail": "Emitted: [I want more water please], maxConcurrent=1"
+          },
+          {
+            "id": "mid-syllable-bounce-after-fetch",
+            "description": "Uncached 300ms fetch starts playing at 300ms; child bounces same tile at 360ms (60ms into word)",
+            "pass": true,
+            "emissionsCount": 1,
+            "expectedEmissions": "1 (bounce ignored mid-syllable)",
+            "maxConcurrentStreams": 1,
+            "doubleSpeakCount": 0,
+            "abortedFetches": 0,
+            "detail": "Emitted 1x [dinosaur@18592ms], maxConcurrent=1"
+          },
+          {
+            "id": "ipad-suspended-audiocontext",
+            "description": "Pre-warmed tile clicked when iPad Safari AudioContext is suspended & resume() rejects",
+            "pass": true,
+            "emissionsCount": 1,
+            "expectedEmissions": "1 audible fallback (never silence, never 2x)",
+            "maxConcurrentStreams": 1,
+            "doubleSpeakCount": 0,
+            "abortedFetches": 0,
+            "detail": "Emitted 1x via html-audio(neural)"
+          }
+        ]
+      },
+      "voiceConsistency": {
+        "scorePct": 100,
+        "pass": true,
+        "coldVoicesHydrationPass": true,
+        "coldVoicesDetail": "Observed voices across 5 cards: [device:Serena (Enhanced)(en-GB)] (total=5)",
+        "background503PoisoningPass": true,
+        "background503Detail": "Sentence='neural:gemini-3.8-flash-tts:Sulafat', next pre-warmed tap='neural:gemini-3.8-flash-tts:Sulafat'",
+        "prewarmed18CardQuotaPass": true,
+        "prewarmed18CardQuotaDetail": "18 cards across 8 sections: [neural:gemini-3.8-flash-tts:Sulafat]",
+        "quotaLimitedUpfront18CardPass": true,
+        "quotaLimitedUpfront18CardDetail": "18 cards upfront-locked: [device:Serena (Enhanced)(en-GB)]",
+        "noPingPongOnHard503Pass": true,
+        "noPingPongDetail": "Transitions=1 (<=1 one-way lock, 0 ping-pong), voices=[neural:gemini-3.8-flash-tts:Sulafat -> device:Serena (Enhanced)(en-GB)]",
+        "cardsEvaluated": 18,
+        "distinctVoicesObserved": [
+          "neural:gemini-3.8-flash-tts:Sulafat"
+        ],
+        "voiceFlipCount": 0,
+        "dominantVoiceSharePct": 100,
+        "backendModelLockPass": true,
+        "backendFindings": [],
+        "callSiteAuditPass": true,
+        "callSiteFindings": []
+      },
+      "acousticSafety": {
+        "scoreOutOf100": 99.8,
+        "pass": true,
+        "c2paTorturePass": true,
+        "c2paStrippedChunks": [
+          "C2PA"
+        ],
+        "tortureMaxVolumeDb": -2.5,
+        "tortureTailStaticFree": true,
+        "datasetClipsEvaluated": 24,
+        "datasetClipFreePct": 100,
+        "datasetTailStaticFreePct": 100,
+        "avgWarmth": 5,
+        "avgSensorySafety": 5,
+        "avgPacing": 4.92,
+        "phonicsAccuracyPct": 100,
+        "roboticAvoidancePass": true,
+        "notes": []
+      }
+    },
+    "overallPass": true,
+    "remainingGaps": []
+  },
+  {
+    "round": 4,
+    "label": "Round 4 Baseline (Audit Snapshot)",
+    "timestamp": "2026-12-09T09:15:37.319Z",
+    "gitCommit": "f8ec531",
+    "overallPass": false,
+    "suite": "voice-unification",
+    "gateA": {
+      "scorePct": 83,
+      "pass": false
+    },
+    "gateB": {
+      "scorePct": 30,
+      "pass": false,
+      "allNeuralPass": false,
+      "splitBrainPass": false,
+      "deviceOnlyPass": false
+    },
+    "gateC": {
+      "pass": true,
+      "prewarmedP95Ms": 0.5,
+      "repeatP95Ms": 0.5,
+      "typedSentenceP95Ms": 2,
+      "doubleSpeakPct": 100,
+      "acousticSafetyScore": 99.8
+    },
+    "remainingGaps": [
+      "[A1-phonics-keyboard-sentence-context] FAIL: PhonicsStudio Symbol Keyboard passes phonics `speechOpts` for typedText Speak (typedText, speechOpts) and/or prefetchPhrase(clean, speechOpts)!",
+      "[B2-cross-context-word-stitching] Typed 'I need water' (context=phonics): channel=webaudio, text=I need water, latency=46.4ms, foregroundFetch=true",
+      "[B3-backend-zero-iter3-mixed-model-contamination] FAIL: version=iter5-unified-female-v1 and/or resolveTtsAudio() blindly healed a raw-PCM gemini-2.5 iter3 blob into active cache (BLOB-HEALED)!",
+      "[B4-backend-unified-cache-and-core-vocab] FAIL: missingCoreVocab=[quiet], aac/diary hash match=false (aac=e70f51f3740b832a8c4a6bbfd2e077bb, diary=b60afb2e075ce7e0274f45bb50c3f9ed, calmPromptDiff=true)",
+      "[B5-stitch-prevents-split-brain-under-429] 6-step sequence under 503 quota pressure -> voices=[neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat -> device:Serena (Enhanced)(en-GB)] (all=neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat, neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat, neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat, neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat, device:Serena (Enhanced)(en-GB), device:Serena (Enhanced)(en-GB))",
+      "[B8-male-premium-trap-female-lock] FAIL: Female persona 'warm-uk-gentle' picked MALE/unsafe voice: device:Arthur (Premium)(en-GB)!",
+      "[B9-stale-voicename-hijack-guard] auto-mode -> neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat, device-mode -> device:Daniel(en-GB)",
+      "[B10-component-unification-wiring] landingUnified=false, workspacePrewarmsCoreWords=false"
+    ]
+  },
+  {
+    "round": 5,
+    "label": "Round 5 (Unification Opt Round 1)",
+    "timestamp": "2026-12-09T09:20:17.567Z",
+    "gitCommit": "f8ec531",
+    "overallPass": false,
+    "suite": "voice-unification",
+    "gateA": {
+      "scorePct": 86,
+      "pass": false
+    },
+    "gateB": {
+      "scorePct": 77,
+      "pass": false,
+      "allNeuralPass": false,
+      "splitBrainPass": false,
+      "deviceOnlyPass": false
+    },
+    "gateC": {
+      "pass": true,
+      "prewarmedP95Ms": 0.5,
+      "repeatP95Ms": 0.5,
+      "typedSentenceP95Ms": 2,
+      "doubleSpeakPct": 100,
+      "acousticSafetyScore": 99.8
+    },
+    "remainingGaps": [
+      "[A7-mixed-caps-word-normalization] I need WATER -> \"I need WATER\", I WANT water -> \"I WANT water\", acronyms -> \"Call NHS UK SOS\"",
+      "[B11-calm-vs-aac-cache-key-unification] FAIL: Calm trailing-dot split! client aac=\"iter5-unified-female-v1|warm-uk-gentle|aac|en-GB|my tummy hurts\" vs calm=\"iter5-unified-female-v1|warm-uk-gentle|aac|en-GB|my tummy hurts.\"; server aac=5f2bfa522df1f5820d7ef95bbb485652 vs calm=880e9162f54910a8a852deaa8ea0052c",
+      "[B12-init-speech-engine-no-mid-session-flip] Tap1 -> Tap2 voices: [neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat -> device:Serena (Enhanced)(en-GB)]",
+      "[B13-phonics-match-options-fresh-speech-opts] FAIL: PhonicsStudio matchOptions useMemo deps=[selectedPhase, matchRound, phaseItems] omits speechOpts (stale voice closure after persona change)!"
+    ]
+  },
+  {
+    "round": 6,
+    "label": "Round 6 (Unification Opt Round 2 Final)",
+    "timestamp": "2026-12-09T09:22:51.130Z",
+    "gitCommit": "f8ec531",
+    "overallPass": true,
+    "suite": "voice-unification",
+    "gateA": {
+      "scorePct": 100,
+      "pass": true
+    },
+    "gateB": {
+      "scorePct": 100,
+      "pass": true,
+      "allNeuralPass": true,
+      "splitBrainPass": true,
+      "deviceOnlyPass": true
+    },
+    "gateC": {
+      "pass": true,
+      "prewarmedP95Ms": 0.5,
+      "repeatP95Ms": 0.5,
+      "typedSentenceP95Ms": 2,
+      "doubleSpeakPct": 100,
+      "acousticSafetyScore": 99.8
+    },
+    "remainingGaps": []
+  },
+  {
+    "round": 4,
+    "label": "Round 4",
+    "timestamp": "2026-12-09T09:51:28.670Z",
+    "gitCommit": "f8ec531",
+    "overallPass": true,
+    "suite": "voice-unification",
+    "gateA": {
+      "scorePct": 100,
+      "pass": true
+    },
+    "gateB": {
+      "scorePct": 100,
+      "pass": true,
+      "allNeuralPass": true,
+      "splitBrainPass": true,
+      "deviceOnlyPass": true
+    },
+    "gateC": {
+      "pass": true,
+      "prewarmedP95Ms": 0.5,
+      "repeatP95Ms": 0.5,
+      "typedSentenceP95Ms": 2.2,
+      "doubleSpeakPct": 100,
+      "acousticSafetyScore": 99.8
+    },
+    "remainingGaps": []
+  }
+]

@@ -4,6 +4,7 @@ import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { getAuthenticatedSession, verifyChildOwnership } from "@/lib/api-auth";
 import { getDb, aacTile } from "@/db";
+import { getDefaultTileAudioSpec } from "@/data/static-audio-catalog";
 
 const createTileSchema = z.object({
   childId: z.string().min(1),
@@ -23,6 +24,8 @@ const createTileSchema = z.object({
   symbolKey: z.string().min(1).max(50).default("sparkles"),
   imagePathname: z.string().max(400).nullable().optional(),
   audioPathname: z.string().max(400).nullable().optional(),
+  audioPath: z.string().max(400).nullable().optional(),
+  spokenTextOverride: z.string().max(240).nullable().optional(),
   targetBoard: z.string().max(40).nullable().optional(),
   position: z.number().int().min(0).max(500).optional(),
   isCorePinned: z.boolean().optional(),
@@ -48,6 +51,8 @@ const updateTileSchema = z.object({
   symbolKey: z.string().min(1).max(50).optional(),
   imagePathname: z.string().max(400).nullable().optional(),
   audioPathname: z.string().max(400).nullable().optional(),
+  audioPath: z.string().max(400).nullable().optional(),
+  spokenTextOverride: z.string().max(240).nullable().optional(),
   position: z.number().int().min(0).max(500).optional(),
   isCorePinned: z.boolean().optional(),
   isHidden: z.boolean().optional(),
@@ -83,6 +88,7 @@ export async function POST(request: NextRequest) {
       )
     );
 
+  const resolvedAudio = getDefaultTileAudioSpec(parsed.data.spokenText);
   const [created] = await db
     .insert(aacTile)
     .values({
@@ -91,10 +97,13 @@ export async function POST(request: NextRequest) {
       boardKey: parsed.data.boardKey,
       label: parsed.data.label,
       spokenText: parsed.data.spokenText,
+      spokenTextOverride:
+        parsed.data.spokenTextOverride ?? resolvedAudio.spokenTextOverride,
       partOfSpeech: parsed.data.partOfSpeech,
       symbolKey: parsed.data.symbolKey,
       imagePathname: parsed.data.imagePathname ?? null,
       audioPathname: parsed.data.audioPathname ?? null,
+      audioPath: parsed.data.audioPath ?? resolvedAudio.audioPath,
       targetBoard: parsed.data.targetBoard ?? null,
       position: parsed.data.position ?? existingOnBoard.length,
       isCorePinned: parsed.data.isCorePinned ?? false,

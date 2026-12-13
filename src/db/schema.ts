@@ -96,6 +96,44 @@ export interface ScheduleStep {
   durationSec?: number;
 }
 
+export interface CustomCalmItem {
+  id: string;
+  label: string;
+  spoken: string;
+  symbolKey?: string;
+}
+
+export interface CustomPhonicsWord {
+  id: string;
+  word: string;
+  phase: 2 | 3 | 4 | 5;
+  chunks: string[];
+  symbolKey: string;
+  hint: string;
+}
+
+export interface CustomPhonicsCard {
+  key: string;
+  phase: 2 | 3 | 4 | 5;
+  grapheme: string;
+  exampleWord: string;
+  spokenPrompt: string;
+  symbolKey: string;
+  color: string;
+  isDigraph?: boolean;
+}
+
+export interface ChildCustomConfig {
+  sosCards?: Array<{ id: string; label: string; spoken: string }>;
+  zoneStrategies?: Record<string, CustomCalmItem[]>;
+  sensoryComforts?: CustomCalmItem[];
+  waitingIdeas?: string[];
+  customPhonicsWords?: CustomPhonicsWord[];
+  hiddenPhonicsWords?: string[];
+  customPhonicsCards?: CustomPhonicsCard[];
+  hiddenPhonicsCards?: string[];
+}
+
 export const childProfile = pgTable(
   "child_profile",
   {
@@ -108,10 +146,10 @@ export const childProfile = pgTable(
     avatarColor: text("avatar_color").default("#1F6F78").notNull(),
     avatarIcon: text("avatar_icon").default("star").notNull(),
     parentPin: text("parent_pin").default("1234").notNull(),
-    voiceLocale: text("voice_locale").default("en-GB").notNull(),
+    voiceLocale: text("voice_locale").default("en-US").notNull(),
     voiceName: text("voice_name"),
-    voiceEngine: text("voice_engine").default("auto").notNull(),
-    voicePersona: text("voice_persona").default("warm-uk-gentle").notNull(),
+    voiceEngine: text("voice_engine").default("device").notNull(),
+    voicePersona: text("voice_persona").default("warm-us-gentle").notNull(),
     voiceRate: real("voice_rate").default(0.92).notNull(),
     voicePitch: real("voice_pitch").default(1.04).notNull(),
     gridCols: integer("grid_cols").default(4).notNull(),
@@ -135,6 +173,7 @@ export const childProfile = pgTable(
       .default("Ear defenders, quiet corner, First-Then visual board, deep breathing.")
       .notNull(),
     passportEmergency: text("passport_emergency").default("").notNull(),
+    customConfigJson: jsonb("custom_config_json").$type<ChildCustomConfig | null>(),
     isActive: boolean("is_active").default(true).notNull(),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at")
@@ -155,10 +194,12 @@ export const aacTile = pgTable(
     boardKey: text("board_key").default("core").notNull(),
     label: text("label").notNull(),
     spokenText: text("spoken_text").notNull(),
+    spokenTextOverride: text("spoken_text_override"),
     partOfSpeech: text("part_of_speech").default("noun").notNull(),
     symbolKey: text("symbol_key").default("sparkles").notNull(),
     imagePathname: text("image_pathname"),
     audioPathname: text("audio_pathname"),
+    audioPath: text("audio_path"),
     targetBoard: text("target_board"),
     position: integer("position").default(0).notNull(),
     isCorePinned: boolean("is_core_pinned").default(false).notNull(),
@@ -265,6 +306,30 @@ export const voiceEvalRating = pgTable(
   (t) => [index("voice_eval_rating_parent_idx").on(t.parentUserId)]
 );
 
+export const staticAudioClip = pgTable(
+  "static_audio_clip",
+  {
+    id: text("id").primaryKey(),
+    category: text("category").notNull(),
+    lookupKey: text("lookup_key").notNull().unique(),
+    displayText: text("display_text").notNull(),
+    spokenText: text("spoken_text"),
+    audioPath: text("audio_path"),
+    voiceId: text("voice_id").notNull(),
+    modelId: text("model_id").notNull(),
+    charCount: integer("char_count").default(0).notNull(),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at")
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (t) => [
+    index("static_audio_clip_category_idx").on(t.category),
+    index("static_audio_clip_lookup_idx").on(t.lookupKey),
+  ]
+);
+
 export type ChildProfileRow = typeof childProfile.$inferSelect;
 export type AacTileRow = typeof aacTile.$inferSelect;
 export type VisualScheduleRow = typeof visualSchedule.$inferSelect;
@@ -272,3 +337,4 @@ export type PhonicsProgressRow = typeof phonicsProgress.$inferSelect;
 export type CommunicationLogRow = typeof communicationLog.$inferSelect;
 export type DiaryEntryRow = typeof diaryEntry.$inferSelect;
 export type VoiceEvalRatingRow = typeof voiceEvalRating.$inferSelect;
+export type StaticAudioClipRow = typeof staticAudioClip.$inferSelect;

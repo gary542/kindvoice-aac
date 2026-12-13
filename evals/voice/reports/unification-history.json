@@ -1,0 +1,736 @@
+[
+  {
+    "round": 4,
+    "label": "Round 4 Baseline (Audit Snapshot)",
+    "timestamp": "2026-12-09T09:15:37.319Z",
+    "gitCommit": "f8ec531",
+    "overallPass": false,
+    "gateA": {
+      "scorePct": 83,
+      "pass": false,
+      "checks": [
+        {
+          "id": "A1-phonics-keyboard-sentence-context",
+          "title": "PhonicsStudio Symbol Keyboard speaks typed sentences in natural AAC context (not phonics)",
+          "pass": false,
+          "detail": "FAIL: PhonicsStudio Symbol Keyboard passes phonics `speechOpts` for typedText Speak (typedText, speechOpts) and/or prefetchPhrase(clean, speechOpts)!"
+        },
+        {
+          "id": "A2-device-bare-capital-letter-guard",
+          "title": "Device Web Speech never receives bare uppercase 'I' or 'A' (eliminates Apple 'capital i' bug)",
+          "pass": true,
+          "detail": "Normalized device payloads: 'I' -> \"I.\", 'A' -> \"a\""
+        },
+        {
+          "id": "A3-macos-empirical-capital-i-check",
+          "title": "Live macOS Apple speech synthesis confirms zero 'capital i' pronunciation on emitted payloads",
+          "pass": true,
+          "detail": "macOS 'Samantha': bare 'I'=1.090s (capital bug), 'i'=0.634s, actual emitted(\"I.\")=0.634s, 'I need water'(\"I need water\")=1.063s"
+        },
+        {
+          "id": "A4-all-caps-normalization",
+          "title": "ALL-CAPS typed sentences ('I WANT WATER', 'I NEED WATER') normalize to natural case",
+          "pass": true,
+          "detail": "Normalized: 'I WANT WATER' -> \"I want water\", 'I NEED WATER' -> \"I need water\""
+        },
+        {
+          "id": "A5-contractions-and-phonics-intact",
+          "title": "Natural contractions ('I'm tired') & single-letter pure phonics (/i/, /s/) preserved cleanly",
+          "pass": true,
+          "detail": "I'm tired -> \"I'm tired\", My tummy hurts -> \"My tummy hurts\", phonics 'i' -> \"ih\", phonics 's' -> \"sss\""
+        },
+        {
+          "id": "A6-neural-prompt-anti-capital-guard",
+          "title": "Gemini Neural TTS prompt explicitly prevents 'capital I' / letter-case announcements",
+          "pass": true,
+          "detail": "Neural Director's Notes explicitly instruct natural spoken word delivery (never announcing 'capital' or letter names)"
+        }
+      ]
+    },
+    "gateB": {
+      "scorePct": 30,
+      "pass": false,
+      "allNeuralPass": false,
+      "splitBrainPass": false,
+      "deviceOnlyPass": false,
+      "checks": [
+        {
+          "id": "B1-all-neural-10-surfaces",
+          "title": "All-Neural Warm Session uses 100% identical Sulafat female voice across all 10 surfaces",
+          "pass": true,
+          "detail": "Observed 1 voice(s) across 12 taps: [neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat]"
+        },
+        {
+          "id": "B2-cross-context-word-stitching",
+          "title": "Cross-context word-stitching speaks 'I need water' from Phonics/any tab in <20ms using cached AAC Sulafat buffers",
+          "pass": false,
+          "detail": "Typed 'I need water' (context=phonics): channel=webaudio, text=I need water, latency=46.4ms, foregroundFetch=true"
+        },
+        {
+          "id": "B3-backend-zero-iter3-mixed-model-contamination",
+          "title": "Backend rejects legacy iter3 gemini-2.5 raw-PCM clips & uses clean unified cache version (zero mixed-model contamination)",
+          "pass": false,
+          "detail": "FAIL: version=iter5-unified-female-v1 and/or resolveTtsAudio() blindly healed a raw-PCM gemini-2.5 iter3 blob into active cache (BLOB-HEALED)!"
+        },
+        {
+          "id": "B4-backend-unified-cache-and-core-vocab",
+          "title": "Backend unifies natural sentence cache across tabs & covers all 14 core stitching words in STANDARD_AAC_VOCABULARY",
+          "pass": false,
+          "detail": "FAIL: missingCoreVocab=[quiet], aac/diary hash match=false (aac=e70f51f3740b832a8c4a6bbfd2e077bb, diary=b60afb2e075ce7e0274f45bb50c3f9ed, calmPromptDiff=true)"
+        },
+        {
+          "id": "B5-stitch-prevents-split-brain-under-429",
+          "title": "Cached core cards + typed 'I need water' stay 100% on Sulafat even when /api/tts returns 503 quota_exceeded",
+          "pass": false,
+          "detail": "6-step sequence under 503 quota pressure -> voices=[neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat -> device:Serena (Enhanced)(en-GB)] (all=neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat, neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat, neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat, neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat, device:Serena (Enhanced)(en-GB), device:Serena (Enhanced)(en-GB))"
+        },
+        {
+          "id": "B6-zero-split-brain-after-device-lock",
+          "title": "Once hard 503 locks session to device, ALL cards (including L1-cached & neural-mode) stay on ONE female device voice (0 split-brain)",
+          "pass": true,
+          "detail": "Post-503 taps (cached + stitched + neural-opt + calm) -> voices=[device:Serena (Enhanced)(en-GB)] (seq=device:Serena (Enhanced)(en-GB) | device:Serena (Enhanced)(en-GB) | device:Serena (Enhanced)(en-GB) | device:Serena (Enhanced)(en-GB) | device:Serena (Enhanced)(en-GB))"
+        },
+        {
+          "id": "B7-offline-device-10-surfaces-voice-and-prosody",
+          "title": "Offline/Device-Only session uses 1 single female OS voice across all 10 surfaces with stable timbre (rateSpread<=0.08, pitchSpread<=0.04)",
+          "pass": true,
+          "detail": "voices=[device:Serena (Enhanced)(en-GB)], femaleSafe=true, rateSpread=0.07 (max 0.08), pitchSpread=0 (max 0.04)"
+        },
+        {
+          "id": "B8-male-premium-trap-female-lock",
+          "title": "Female persona NEVER collapses onto male 'Arthur (Premium)' / 'Daniel (Premium)' when UK female voices are absent",
+          "pass": false,
+          "detail": "FAIL: Female persona 'warm-uk-gentle' picked MALE/unsafe voice: device:Arthur (Premium)(en-GB)!"
+        },
+        {
+          "id": "B9-stale-voicename-hijack-guard",
+          "title": "Stale DB child.voiceName='Daniel' cannot hijack 'auto' neural Sulafat or force a male voice on female persona",
+          "pass": false,
+          "detail": "auto-mode -> neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat, device-mode -> device:Daniel(en-GB)"
+        },
+        {
+          "id": "B10-component-unification-wiring",
+          "title": "LandingPreviewStrip uses unified persona options & KindVoiceWorkspace prewarms core stitching words on mount",
+          "pass": false,
+          "detail": "landingUnified=false, workspacePrewarmsCoreWords=false"
+        }
+      ]
+    },
+    "gateC": {
+      "pass": true,
+      "prewarmedP95Ms": 0.5,
+      "repeatP95Ms": 0.5,
+      "typedSentenceP95Ms": 2,
+      "doubleSpeakPct": 100,
+      "acousticSafetyScore": 99.8,
+      "checks": [
+        {
+          "id": "C1-prewarmed-latency",
+          "title": "Prewarmed board tiles p95 < 50ms",
+          "pass": true,
+          "detail": "p95=0.5ms (max=0.5ms)"
+        },
+        {
+          "id": "C2-repeat-latency",
+          "title": "Repeat taps p95 < 20ms",
+          "pass": true,
+          "detail": "p95=0.5ms"
+        },
+        {
+          "id": "C3-typed-sentence-latency",
+          "title": "Composed/typed sentences p95 < 300ms",
+          "pass": true,
+          "detail": "p95=2ms"
+        },
+        {
+          "id": "C4-zero-double-speak",
+          "title": "Zero double-speak under rapid taps (100%)",
+          "pass": true,
+          "detail": "score=100% (doubleSpeaks=0)"
+        },
+        {
+          "id": "C5-acoustic-safety",
+          "title": "Acoustic safety >= 95/100 (C2PA stripped + <= -2.5 dBFS ceiling)",
+          "pass": true,
+          "detail": "score=99.8/100, c2paStripped=true, peak=-2.53 dBFS"
+        }
+      ]
+    },
+    "remainingGaps": [
+      "[A1-phonics-keyboard-sentence-context] FAIL: PhonicsStudio Symbol Keyboard passes phonics `speechOpts` for typedText Speak (typedText, speechOpts) and/or prefetchPhrase(clean, speechOpts)!",
+      "[B2-cross-context-word-stitching] Typed 'I need water' (context=phonics): channel=webaudio, text=I need water, latency=46.4ms, foregroundFetch=true",
+      "[B3-backend-zero-iter3-mixed-model-contamination] FAIL: version=iter5-unified-female-v1 and/or resolveTtsAudio() blindly healed a raw-PCM gemini-2.5 iter3 blob into active cache (BLOB-HEALED)!",
+      "[B4-backend-unified-cache-and-core-vocab] FAIL: missingCoreVocab=[quiet], aac/diary hash match=false (aac=e70f51f3740b832a8c4a6bbfd2e077bb, diary=b60afb2e075ce7e0274f45bb50c3f9ed, calmPromptDiff=true)",
+      "[B5-stitch-prevents-split-brain-under-429] 6-step sequence under 503 quota pressure -> voices=[neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat -> device:Serena (Enhanced)(en-GB)] (all=neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat, neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat, neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat, neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat, device:Serena (Enhanced)(en-GB), device:Serena (Enhanced)(en-GB))",
+      "[B8-male-premium-trap-female-lock] FAIL: Female persona 'warm-uk-gentle' picked MALE/unsafe voice: device:Arthur (Premium)(en-GB)!",
+      "[B9-stale-voicename-hijack-guard] auto-mode -> neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat, device-mode -> device:Daniel(en-GB)",
+      "[B10-component-unification-wiring] landingUnified=false, workspacePrewarmsCoreWords=false"
+    ]
+  },
+  {
+    "round": 5,
+    "label": "Round 5 (Unification Opt Round 1)",
+    "timestamp": "2026-12-09T09:20:17.567Z",
+    "gitCommit": "f8ec531",
+    "overallPass": false,
+    "gateA": {
+      "scorePct": 86,
+      "pass": false,
+      "checks": [
+        {
+          "id": "A1-phonics-keyboard-sentence-context",
+          "title": "PhonicsStudio Symbol Keyboard speaks typed sentences in natural AAC context (not phonics)",
+          "pass": true,
+          "detail": "Symbol Keyboard Speak & prefetch use dedicated AAC sentence options (typedText, sentenceSpeechOpts)"
+        },
+        {
+          "id": "A2-device-bare-capital-letter-guard",
+          "title": "Device Web Speech never receives bare uppercase 'I' or 'A' (eliminates Apple 'capital i' bug)",
+          "pass": true,
+          "detail": "Normalized device payloads: 'I' -> \"i\", 'A' -> \"a\""
+        },
+        {
+          "id": "A3-macos-empirical-capital-i-check",
+          "title": "Live macOS Apple speech synthesis confirms zero 'capital i' pronunciation on emitted payloads",
+          "pass": true,
+          "detail": "macOS 'Samantha': bare 'I'=1.090s (capital bug), 'i'=0.634s, actual emitted(\"i\")=0.634s, 'I need water'(\"I need water\")=1.063s"
+        },
+        {
+          "id": "A4-all-caps-normalization",
+          "title": "ALL-CAPS typed sentences ('I WANT WATER', 'I NEED WATER') normalize to natural case",
+          "pass": true,
+          "detail": "Normalized: 'I WANT WATER' -> \"I want water\", 'I NEED WATER' -> \"I need water\""
+        },
+        {
+          "id": "A5-contractions-and-phonics-intact",
+          "title": "Natural contractions ('I'm tired') & single-letter pure phonics (/i/, /s/) preserved cleanly",
+          "pass": true,
+          "detail": "I'm tired -> \"I'm tired\", My tummy hurts -> \"My tummy hurts\", phonics 'i' -> \"ih\", phonics 's' -> \"sss\""
+        },
+        {
+          "id": "A6-neural-prompt-anti-capital-guard",
+          "title": "Gemini Neural TTS prompt explicitly prevents 'capital I' / letter-case announcements",
+          "pass": true,
+          "detail": "Neural Director's Notes explicitly instruct natural spoken word delivery (never announcing 'capital' or letter names)"
+        },
+        {
+          "id": "A7-mixed-caps-word-normalization",
+          "title": "Mixed-caps shouted words ('I need WATER', 'I WANT water') normalize cleanly while preserving acronyms ('NHS', 'UK', 'SOS')",
+          "pass": false,
+          "detail": "I need WATER -> \"I need WATER\", I WANT water -> \"I WANT water\", acronyms -> \"Call NHS UK SOS\""
+        }
+      ]
+    },
+    "gateB": {
+      "scorePct": 77,
+      "pass": false,
+      "allNeuralPass": false,
+      "splitBrainPass": false,
+      "deviceOnlyPass": false,
+      "checks": [
+        {
+          "id": "B1-all-neural-10-surfaces",
+          "title": "All-Neural Warm Session uses 100% identical Sulafat female voice across all 10 surfaces",
+          "pass": true,
+          "detail": "Observed 1 voice(s) across 12 taps: [neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat]"
+        },
+        {
+          "id": "B2-cross-context-word-stitching",
+          "title": "Cross-context word-stitching speaks 'I need water' from Phonics/any tab in <20ms using cached AAC Sulafat buffers",
+          "pass": true,
+          "detail": "Typed 'I need water' (context=phonics): channel=webaudio, text=<stitched-neural-sentence>, latency=1.5ms, foregroundFetch=false"
+        },
+        {
+          "id": "B3-backend-zero-iter3-mixed-model-contamination",
+          "title": "Backend rejects legacy iter3 gemini-2.5 raw-PCM clips & uses clean unified cache version (zero mixed-model contamination)",
+          "pass": true,
+          "detail": "Active version=iter5-unified-female-v1, legacy gemini-2.5 raw-PCM heal blocked (status=cache_miss)"
+        },
+        {
+          "id": "B4-backend-unified-cache-and-core-vocab",
+          "title": "Backend unifies natural sentence cache across tabs & covers all 14 core stitching words in STANDARD_AAC_VOCABULARY",
+          "pass": true,
+          "detail": "Core vocab 14/14 covered; aac/diary sentence hash unified (e70f51f3740b832a8c4a6bbfd2e077bb), phonics sentence hash=e70f51f3740b832a8c4a6bbfd2e077bb"
+        },
+        {
+          "id": "B5-stitch-prevents-split-brain-under-429",
+          "title": "Cached core cards + typed 'I need water' stay 100% on Sulafat even when /api/tts returns 503 quota_exceeded",
+          "pass": true,
+          "detail": "6-step sequence under 503 quota pressure -> voices=[neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat] (all=neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat, neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat, neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat, neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat, neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat, neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat)"
+        },
+        {
+          "id": "B6-zero-split-brain-after-device-lock",
+          "title": "Once hard 503 locks session to device, ALL cards (including L1-cached & neural-mode) stay on ONE female device voice (0 split-brain)",
+          "pass": true,
+          "detail": "Post-503 taps (cached + stitched + neural-opt + calm) -> voices=[device:Serena (Enhanced)(en-GB)] (seq=device:Serena (Enhanced)(en-GB) | device:Serena (Enhanced)(en-GB) | device:Serena (Enhanced)(en-GB) | device:Serena (Enhanced)(en-GB) | device:Serena (Enhanced)(en-GB))"
+        },
+        {
+          "id": "B7-offline-device-10-surfaces-voice-and-prosody",
+          "title": "Offline/Device-Only session uses 1 single female OS voice across all 10 surfaces with stable timbre (rateSpread<=0.08, pitchSpread<=0.04)",
+          "pass": true,
+          "detail": "voices=[device:Serena (Enhanced)(en-GB)], femaleSafe=true, rateSpread=0 (max 0.08), pitchSpread=0 (max 0.04)"
+        },
+        {
+          "id": "B8-male-premium-trap-female-lock",
+          "title": "Female persona NEVER collapses onto male 'Arthur (Premium)' / 'Daniel (Premium)' when UK female voices are absent",
+          "pass": true,
+          "detail": "Correctly selected female voice: device:Samantha(en-US)"
+        },
+        {
+          "id": "B9-stale-voicename-hijack-guard",
+          "title": "Stale DB child.voiceName='Daniel' cannot hijack 'auto' neural Sulafat or force a male voice on female persona",
+          "pass": true,
+          "detail": "auto-mode -> neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat, device-mode -> device:Serena (Enhanced)(en-GB)"
+        },
+        {
+          "id": "B10-component-unification-wiring",
+          "title": "LandingPreviewStrip uses unified persona options & KindVoiceWorkspace prewarms CORE_STITCH_VOCABULARY on mount",
+          "pass": true,
+          "detail": "landingUnified=true, workspacePrewarmsCoreWords=true (25 core words)"
+        },
+        {
+          "id": "B11-calm-vs-aac-cache-key-unification",
+          "title": "Talk (aac) and Calm/Routine (calm) produce identical client cache keys & server Blob hashes for the same phrase",
+          "pass": false,
+          "detail": "FAIL: Calm trailing-dot split! client aac=\"iter5-unified-female-v1|warm-uk-gentle|aac|en-GB|my tummy hurts\" vs calm=\"iter5-unified-female-v1|warm-uk-gentle|aac|en-GB|my tummy hurts.\"; server aac=5f2bfa522df1f5820d7ef95bbb485652 vs calm=880e9162f54910a8a852deaa8ea0052c"
+        },
+        {
+          "id": "B12-init-speech-engine-no-mid-session-flip",
+          "title": "Early tap before initSpeechEngine() resolves (reliableForUncached:false) NEVER flips voice on Tap 2",
+          "pass": false,
+          "detail": "Tap1 -> Tap2 voices: [neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat -> device:Serena (Enhanced)(en-GB)]"
+        },
+        {
+          "id": "B13-phonics-match-options-fresh-speech-opts",
+          "title": "PhonicsStudio Listen & Match memo depends on speechOpts (no stale old persona after Parent Hub switch)",
+          "pass": false,
+          "detail": "FAIL: PhonicsStudio matchOptions useMemo deps=[selectedPhase, matchRound, phaseItems] omits speechOpts (stale voice closure after persona change)!"
+        }
+      ]
+    },
+    "gateC": {
+      "pass": true,
+      "prewarmedP95Ms": 0.5,
+      "repeatP95Ms": 0.5,
+      "typedSentenceP95Ms": 2,
+      "doubleSpeakPct": 100,
+      "acousticSafetyScore": 99.8,
+      "checks": [
+        {
+          "id": "C1-prewarmed-latency",
+          "title": "Prewarmed board tiles p95 < 50ms",
+          "pass": true,
+          "detail": "p95=0.5ms (max=0.5ms)"
+        },
+        {
+          "id": "C2-repeat-latency",
+          "title": "Repeat taps p95 < 20ms",
+          "pass": true,
+          "detail": "p95=0.5ms"
+        },
+        {
+          "id": "C3-typed-sentence-latency",
+          "title": "Composed/typed sentences p95 < 300ms",
+          "pass": true,
+          "detail": "p95=2ms"
+        },
+        {
+          "id": "C4-zero-double-speak",
+          "title": "Zero double-speak under rapid taps (100%)",
+          "pass": true,
+          "detail": "score=100% (doubleSpeaks=0)"
+        },
+        {
+          "id": "C5-acoustic-safety",
+          "title": "Acoustic safety >= 95/100 (C2PA stripped + <= -2.5 dBFS ceiling)",
+          "pass": true,
+          "detail": "score=99.8/100, c2paStripped=true, peak=-2.53 dBFS"
+        }
+      ]
+    },
+    "remainingGaps": [
+      "[A7-mixed-caps-word-normalization] I need WATER -> \"I need WATER\", I WANT water -> \"I WANT water\", acronyms -> \"Call NHS UK SOS\"",
+      "[B11-calm-vs-aac-cache-key-unification] FAIL: Calm trailing-dot split! client aac=\"iter5-unified-female-v1|warm-uk-gentle|aac|en-GB|my tummy hurts\" vs calm=\"iter5-unified-female-v1|warm-uk-gentle|aac|en-GB|my tummy hurts.\"; server aac=5f2bfa522df1f5820d7ef95bbb485652 vs calm=880e9162f54910a8a852deaa8ea0052c",
+      "[B12-init-speech-engine-no-mid-session-flip] Tap1 -> Tap2 voices: [neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat -> device:Serena (Enhanced)(en-GB)]",
+      "[B13-phonics-match-options-fresh-speech-opts] FAIL: PhonicsStudio matchOptions useMemo deps=[selectedPhase, matchRound, phaseItems] omits speechOpts (stale voice closure after persona change)!"
+    ]
+  },
+  {
+    "round": 6,
+    "label": "Round 6 (Unification Opt Round 2 Final)",
+    "timestamp": "2026-12-09T09:22:51.130Z",
+    "gitCommit": "f8ec531",
+    "overallPass": true,
+    "gateA": {
+      "scorePct": 100,
+      "pass": true,
+      "checks": [
+        {
+          "id": "A1-phonics-keyboard-sentence-context",
+          "title": "PhonicsStudio Symbol Keyboard speaks typed sentences in natural AAC context (not phonics)",
+          "pass": true,
+          "detail": "Symbol Keyboard Speak & prefetch use dedicated AAC sentence options (typedText, sentenceSpeechOpts)"
+        },
+        {
+          "id": "A2-device-bare-capital-letter-guard",
+          "title": "Device Web Speech never receives bare uppercase 'I' or 'A' (eliminates Apple 'capital i' bug)",
+          "pass": true,
+          "detail": "Normalized device payloads: 'I' -> \"i\", 'A' -> \"a\""
+        },
+        {
+          "id": "A3-macos-empirical-capital-i-check",
+          "title": "Live macOS Apple speech synthesis confirms zero 'capital i' pronunciation on emitted payloads",
+          "pass": true,
+          "detail": "macOS 'Samantha': bare 'I'=1.090s (capital bug), 'i'=0.634s, actual emitted(\"i\")=0.634s, 'I need water'(\"I need water\")=1.063s"
+        },
+        {
+          "id": "A4-all-caps-normalization",
+          "title": "ALL-CAPS typed sentences ('I WANT WATER', 'I NEED WATER') normalize to natural case",
+          "pass": true,
+          "detail": "Normalized: 'I WANT WATER' -> \"I want water\", 'I NEED WATER' -> \"I need water\""
+        },
+        {
+          "id": "A5-contractions-and-phonics-intact",
+          "title": "Natural contractions ('I'm tired') & single-letter pure phonics (/i/, /s/) preserved cleanly",
+          "pass": true,
+          "detail": "I'm tired -> \"I'm tired\", My tummy hurts -> \"My tummy hurts\", phonics 'i' -> \"ih\", phonics 's' -> \"sss\""
+        },
+        {
+          "id": "A6-neural-prompt-anti-capital-guard",
+          "title": "Gemini Neural TTS prompt explicitly prevents 'capital I' / letter-case announcements",
+          "pass": true,
+          "detail": "Neural Director's Notes explicitly instruct natural spoken word delivery (never announcing 'capital' or letter names)"
+        },
+        {
+          "id": "A7-mixed-caps-and-ipad-curly-apostrophe",
+          "title": "Mixed-caps shouted words & iPad curly apostrophes ('I need WATER', 'i’m tired', 'I’M HUNGRY') normalize cleanly while preserving acronyms",
+          "pass": true,
+          "detail": "I need WATER -> \"I need water\", I WANT water -> \"I want water\", i’m tired -> \"I’m tired\", I’M HUNGRY -> \"I’m hungry\", acronyms -> \"Call NHS UK SOS\""
+        }
+      ]
+    },
+    "gateB": {
+      "scorePct": 100,
+      "pass": true,
+      "allNeuralPass": true,
+      "splitBrainPass": true,
+      "deviceOnlyPass": true,
+      "checks": [
+        {
+          "id": "B1-all-neural-10-surfaces",
+          "title": "All-Neural Warm Session uses 100% identical Sulafat female voice across all 10 surfaces",
+          "pass": true,
+          "detail": "Observed 1 voice(s) across 12 taps: [neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat]"
+        },
+        {
+          "id": "B2-cross-context-word-stitching",
+          "title": "Cross-context word-stitching speaks 'I need water' from Phonics/any tab in <20ms using cached AAC Sulafat buffers",
+          "pass": true,
+          "detail": "Typed 'I need water' (context=phonics): channel=webaudio, text=<stitched-neural-sentence>, latency=1.9ms, foregroundFetch=false"
+        },
+        {
+          "id": "B3-backend-zero-iter3-mixed-model-contamination",
+          "title": "Backend rejects legacy iter3 gemini-2.5 raw-PCM clips & uses clean unified cache version (zero mixed-model contamination)",
+          "pass": true,
+          "detail": "Active version=iter5-unified-female-v1, legacy gemini-2.5 raw-PCM heal blocked (status=cache_miss)"
+        },
+        {
+          "id": "B4-backend-unified-cache-and-core-vocab",
+          "title": "Backend unifies natural sentence cache across tabs & covers all 14 core stitching words in STANDARD_AAC_VOCABULARY",
+          "pass": true,
+          "detail": "Core vocab 14/14 covered; aac/diary sentence hash unified (e70f51f3740b832a8c4a6bbfd2e077bb), phonics sentence hash=e70f51f3740b832a8c4a6bbfd2e077bb"
+        },
+        {
+          "id": "B5-stitch-prevents-split-brain-under-429",
+          "title": "Cached core cards + typed 'I need water' stay 100% on Sulafat even when /api/tts returns 503 quota_exceeded",
+          "pass": true,
+          "detail": "6-step sequence under 503 quota pressure -> voices=[neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat] (all=neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat, neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat, neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat, neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat, neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat, neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat)"
+        },
+        {
+          "id": "B6-zero-split-brain-after-device-lock",
+          "title": "Once hard 503 locks session to device, ALL cards (including L1-cached & neural-mode) stay on ONE female device voice (0 split-brain)",
+          "pass": true,
+          "detail": "Post-503 taps (cached + stitched + neural-opt + calm) -> voices=[device:Serena (Enhanced)(en-GB)] (seq=device:Serena (Enhanced)(en-GB) | device:Serena (Enhanced)(en-GB) | device:Serena (Enhanced)(en-GB) | device:Serena (Enhanced)(en-GB) | device:Serena (Enhanced)(en-GB))"
+        },
+        {
+          "id": "B7-offline-device-10-surfaces-voice-and-prosody",
+          "title": "Offline/Device-Only session uses 1 single female OS voice across all 10 surfaces with stable timbre (rateSpread<=0.08, pitchSpread<=0.04)",
+          "pass": true,
+          "detail": "voices=[device:Serena (Enhanced)(en-GB)], femaleSafe=true, rateSpread=0 (max 0.08), pitchSpread=0 (max 0.04)"
+        },
+        {
+          "id": "B8-male-premium-trap-female-lock",
+          "title": "Female persona NEVER collapses onto male 'Arthur (Premium)' / 'Daniel (Premium)' when UK female voices are absent",
+          "pass": true,
+          "detail": "Correctly selected female voice: device:Samantha(en-US)"
+        },
+        {
+          "id": "B9-stale-voicename-hijack-guard",
+          "title": "Stale DB child.voiceName='Daniel' cannot hijack 'auto' neural Sulafat or force a male voice on female persona",
+          "pass": true,
+          "detail": "auto-mode -> neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat, device-mode -> device:Serena (Enhanced)(en-GB)"
+        },
+        {
+          "id": "B10-component-unification-wiring",
+          "title": "LandingPreviewStrip uses unified persona options & KindVoiceWorkspace prewarms CORE_STITCH_VOCABULARY on mount",
+          "pass": true,
+          "detail": "landingUnified=true, workspacePrewarmsCoreWords=true (25 core words)"
+        },
+        {
+          "id": "B11-calm-vs-aac-cache-key-unification",
+          "title": "Talk (aac) and Calm/Routine (calm) produce identical client cache keys & server Blob hashes for the same phrase",
+          "pass": true,
+          "detail": "Unified! clientKey=iter5-unified-female-v1|warm-uk-gentle|aac|en-GB|my tummy hurts, serverHash=5f2bfa522df1f5820d7ef95bbb485652"
+        },
+        {
+          "id": "B12-init-speech-engine-no-mid-session-flip",
+          "title": "Early tap before initSpeechEngine() resolves (reliableForUncached:false) NEVER flips voice on Tap 2",
+          "pass": true,
+          "detail": "Tap1 -> Tap2 voices: [neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat -> neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat]"
+        },
+        {
+          "id": "B13-phonics-match-options-fresh-speech-opts",
+          "title": "PhonicsStudio Listen & Match memo depends on speechOpts (no stale old persona after Parent Hub switch)",
+          "pass": true,
+          "detail": "matchOptions deps=[selectedPhase, matchRound, phaseItems, speechOpts, scheduleSpeech]"
+        },
+        {
+          "id": "B14-l2-cache-reload-stitch-under-503",
+          "title": "After page reload (empty L1, warm L2 Cache API) with 503 backend, 'I need water' hydrates & stitches Sulafat from L2 without flipping to device",
+          "pass": true,
+          "detail": "Reloaded 'I need water' voice=neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat"
+        }
+      ]
+    },
+    "gateC": {
+      "pass": true,
+      "prewarmedP95Ms": 0.5,
+      "repeatP95Ms": 0.5,
+      "typedSentenceP95Ms": 2,
+      "doubleSpeakPct": 100,
+      "acousticSafetyScore": 99.8,
+      "checks": [
+        {
+          "id": "C1-prewarmed-latency",
+          "title": "Prewarmed board tiles p95 < 50ms",
+          "pass": true,
+          "detail": "p95=0.5ms (max=0.5ms)"
+        },
+        {
+          "id": "C2-repeat-latency",
+          "title": "Repeat taps p95 < 20ms",
+          "pass": true,
+          "detail": "p95=0.5ms"
+        },
+        {
+          "id": "C3-typed-sentence-latency",
+          "title": "Composed/typed sentences p95 < 300ms",
+          "pass": true,
+          "detail": "p95=2ms"
+        },
+        {
+          "id": "C4-zero-double-speak",
+          "title": "Zero double-speak under rapid taps (100%)",
+          "pass": true,
+          "detail": "score=100% (doubleSpeaks=0)"
+        },
+        {
+          "id": "C5-acoustic-safety",
+          "title": "Acoustic safety >= 95/100 (C2PA stripped + <= -2.5 dBFS ceiling)",
+          "pass": true,
+          "detail": "score=99.8/100, c2paStripped=true, peak=-2.53 dBFS"
+        }
+      ]
+    },
+    "remainingGaps": []
+  },
+  {
+    "round": 4,
+    "label": "Round 4",
+    "timestamp": "2026-12-09T09:51:28.670Z",
+    "gitCommit": "f8ec531",
+    "overallPass": true,
+    "gateA": {
+      "scorePct": 100,
+      "pass": true,
+      "checks": [
+        {
+          "id": "A1-phonics-keyboard-sentence-context",
+          "title": "PhonicsStudio Symbol Keyboard speaks typed sentences in natural AAC context (not phonics)",
+          "pass": true,
+          "detail": "Symbol Keyboard Speak & prefetch use dedicated AAC sentence options (typedText, sentenceSpeechOpts)"
+        },
+        {
+          "id": "A2-device-bare-capital-letter-guard",
+          "title": "Device Web Speech never receives bare uppercase 'I' or 'A' (eliminates Apple 'capital i' bug)",
+          "pass": true,
+          "detail": "Normalized device payloads: 'I' -> \"i\", 'A' -> \"a\""
+        },
+        {
+          "id": "A3-macos-empirical-capital-i-check",
+          "title": "Live macOS Apple speech synthesis confirms zero 'capital i' pronunciation on emitted payloads",
+          "pass": true,
+          "detail": "macOS 'Samantha': bare 'I'=1.090s (capital bug), 'i'=0.634s, actual emitted(\"i\")=0.634s, 'I need water'(\"I need water\")=1.063s"
+        },
+        {
+          "id": "A4-all-caps-normalization",
+          "title": "ALL-CAPS typed sentences ('I WANT WATER', 'I NEED WATER') normalize to natural case",
+          "pass": true,
+          "detail": "Normalized: 'I WANT WATER' -> \"I want water\", 'I NEED WATER' -> \"I need water\""
+        },
+        {
+          "id": "A5-contractions-and-phonics-intact",
+          "title": "Natural contractions ('I'm tired') & single-letter pure phonics (/i/, /s/) preserved cleanly",
+          "pass": true,
+          "detail": "I'm tired -> \"I'm tired\", My tummy hurts -> \"My tummy hurts\", phonics 'i' -> \"i\", phonics 's' -> \"s\""
+        },
+        {
+          "id": "A6-neural-prompt-anti-capital-guard",
+          "title": "Gemini Neural TTS prompt explicitly prevents 'capital I' / letter-case announcements",
+          "pass": true,
+          "detail": "Neural Director's Notes explicitly instruct natural spoken word delivery (never announcing 'capital' or letter names)"
+        },
+        {
+          "id": "A7-mixed-caps-and-ipad-curly-apostrophe",
+          "title": "Mixed-caps shouted words & iPad curly apostrophes ('I need WATER', 'i’m tired', 'I’M HUNGRY') normalize cleanly while preserving acronyms",
+          "pass": true,
+          "detail": "I need WATER -> \"I need water\", I WANT water -> \"I want water\", i’m tired -> \"I’m tired\", I’M HUNGRY -> \"I’m hungry\", acronyms -> \"Call NHS UK SOS\""
+        }
+      ]
+    },
+    "gateB": {
+      "scorePct": 100,
+      "pass": true,
+      "allNeuralPass": true,
+      "splitBrainPass": true,
+      "deviceOnlyPass": true,
+      "checks": [
+        {
+          "id": "B1-all-neural-10-surfaces",
+          "title": "All-Neural Warm Session uses 100% identical Sulafat female voice across all 10 surfaces",
+          "pass": true,
+          "detail": "Observed 1 voice(s) across 12 taps: [neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat]"
+        },
+        {
+          "id": "B2-cross-context-word-stitching",
+          "title": "Cross-context word-stitching speaks 'I need water' from Phonics/any tab in <20ms using cached AAC Sulafat buffers",
+          "pass": true,
+          "detail": "Typed 'I need water' (context=phonics): channel=webaudio, text=<stitched-neural-sentence>, latency=1.8ms, foregroundFetch=false"
+        },
+        {
+          "id": "B3-backend-zero-iter3-mixed-model-contamination",
+          "title": "Backend rejects legacy iter3 gemini-2.5 raw-PCM clips & uses clean unified cache version (zero mixed-model contamination)",
+          "pass": true,
+          "detail": "Active version=iter5-unified-female-v1, legacy gemini-2.5 raw-PCM heal blocked (status=cache_miss)"
+        },
+        {
+          "id": "B4-backend-unified-cache-and-core-vocab",
+          "title": "Backend unifies natural sentence cache across tabs & covers all 14 core stitching words in STANDARD_AAC_VOCABULARY",
+          "pass": true,
+          "detail": "Core vocab 14/14 covered; aac/diary sentence hash unified (e70f51f3740b832a8c4a6bbfd2e077bb), phonics sentence hash=e70f51f3740b832a8c4a6bbfd2e077bb"
+        },
+        {
+          "id": "B5-stitch-prevents-split-brain-under-429",
+          "title": "Cached core cards + typed 'I need water' stay 100% on Sulafat even when /api/tts returns 503 quota_exceeded",
+          "pass": true,
+          "detail": "6-step sequence under 503 quota pressure -> voices=[neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat] (all=neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat, neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat, neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat, neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat, neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat, neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat)"
+        },
+        {
+          "id": "B6-zero-split-brain-after-device-lock",
+          "title": "Once hard 503 locks session to device, ALL cards (including L1-cached & neural-mode) stay on ONE female device voice (0 split-brain)",
+          "pass": true,
+          "detail": "Post-503 taps (cached + stitched + neural-opt + calm) -> voices=[device:Serena (Enhanced)(en-GB)] (seq=device:Serena (Enhanced)(en-GB) | device:Serena (Enhanced)(en-GB) | device:Serena (Enhanced)(en-GB) | device:Serena (Enhanced)(en-GB) | device:Serena (Enhanced)(en-GB))"
+        },
+        {
+          "id": "B7-offline-device-10-surfaces-voice-and-prosody",
+          "title": "Offline/Device-Only session uses 1 single female OS voice across all 10 surfaces with stable timbre (rateSpread<=0.08, pitchSpread<=0.04)",
+          "pass": true,
+          "detail": "voices=[device:Serena (Enhanced)(en-GB)], femaleSafe=true, rateSpread=0 (max 0.08), pitchSpread=0 (max 0.04)"
+        },
+        {
+          "id": "B8-male-premium-trap-female-lock",
+          "title": "Female persona NEVER collapses onto male 'Arthur (Premium)' / 'Daniel (Premium)' when UK female voices are absent",
+          "pass": true,
+          "detail": "Correctly selected female voice: device:Samantha(en-US)"
+        },
+        {
+          "id": "B9-stale-voicename-hijack-guard",
+          "title": "Stale DB child.voiceName='Daniel' cannot hijack 'auto' neural Sulafat or force a male voice on female persona",
+          "pass": true,
+          "detail": "auto-mode -> neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat, device-mode -> device:Serena (Enhanced)(en-GB)"
+        },
+        {
+          "id": "B10-component-unification-wiring",
+          "title": "LandingPreviewStrip uses unified persona options & KindVoiceWorkspace prewarms CORE_STITCH_VOCABULARY on mount",
+          "pass": true,
+          "detail": "landingUnified=true, workspacePrewarmsCoreWords=true (25 core words)"
+        },
+        {
+          "id": "B11-calm-vs-aac-cache-key-unification",
+          "title": "Talk (aac) and Calm/Routine (calm) produce identical client cache keys & server Blob hashes for the same phrase",
+          "pass": true,
+          "detail": "Unified! clientKey=iter5-unified-female-v1|warm-uk-gentle|aac|en-GB|my tummy hurts, serverHash=5f2bfa522df1f5820d7ef95bbb485652"
+        },
+        {
+          "id": "B12-init-speech-engine-no-mid-session-flip",
+          "title": "Early tap before initSpeechEngine() resolves (reliableForUncached:false) NEVER flips voice on Tap 2",
+          "pass": true,
+          "detail": "Tap1 -> Tap2 voices: [neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat -> neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat]"
+        },
+        {
+          "id": "B13-phonics-match-options-fresh-speech-opts",
+          "title": "PhonicsStudio Listen & Match memo depends on speechOpts (no stale old persona after Parent Hub switch)",
+          "pass": true,
+          "detail": "matchOptions deps=[selectedPhase, matchRound, phaseItems, speechOpts, sentenceSpeechOpts, scheduleSpeech]"
+        },
+        {
+          "id": "B14-l2-cache-reload-stitch-under-503",
+          "title": "After page reload (empty L1, warm L2 Cache API) with 503 backend, 'I need water' hydrates & stitches Sulafat from L2 without flipping to device",
+          "pass": true,
+          "detail": "Reloaded 'I need water' voice=neural:gemini-3.8-flash-tts:gemini-neural:gemini-3.8-flash-tts:warm-uk-gentle:Sulafat"
+        }
+      ]
+    },
+    "gateC": {
+      "pass": true,
+      "prewarmedP95Ms": 0.5,
+      "repeatP95Ms": 0.5,
+      "typedSentenceP95Ms": 2.2,
+      "doubleSpeakPct": 100,
+      "acousticSafetyScore": 99.8,
+      "checks": [
+        {
+          "id": "C1-prewarmed-latency",
+          "title": "Prewarmed board tiles p95 < 50ms",
+          "pass": true,
+          "detail": "p95=0.5ms (max=0.5ms)"
+        },
+        {
+          "id": "C2-repeat-latency",
+          "title": "Repeat taps p95 < 20ms",
+          "pass": true,
+          "detail": "p95=0.5ms"
+        },
+        {
+          "id": "C3-typed-sentence-latency",
+          "title": "Composed/typed sentences p95 < 300ms",
+          "pass": true,
+          "detail": "p95=2.2ms"
+        },
+        {
+          "id": "C4-zero-double-speak",
+          "title": "Zero double-speak under rapid taps (100%)",
+          "pass": true,
+          "detail": "score=100% (doubleSpeaks=0)"
+        },
+        {
+          "id": "C5-acoustic-safety",
+          "title": "Acoustic safety >= 95/100 (C2PA stripped + <= -2.5 dBFS ceiling)",
+          "pass": true,
+          "detail": "score=99.8/100, c2paStripped=true, peak=-2.53 dBFS"
+        }
+      ]
+    },
+    "remainingGaps": []
+  }
+]

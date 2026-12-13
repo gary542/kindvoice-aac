@@ -20,7 +20,6 @@ import {
   Grid,
   CalendarClock,
   BookHeart,
-  Sparkles,
 } from "lucide-react";
 import type {
   AacTileRow,
@@ -32,15 +31,17 @@ import type {
   VisualScheduleRow,
 } from "@/db/schema";
 import { ParentDiaryEditor } from "@/components/ParentDiaryEditor";
-import { ParentVoiceLab } from "@/components/ParentVoiceLab";
-import { VOICE_PERSONAS } from "@/lib/voice-config";
 import {
   BOARD_METADATA,
   FITZGERALD_STYLES,
   type PartOfSpeech,
 } from "@/data/aac-defaults";
 import { AacSymbol, SYMBOL_CATALOG } from "@/components/AacSymbol";
-import { getAvailableVoices, speakText } from "@/lib/speech";
+import {
+  buildChildSpeechOptions,
+  resetSpeechSession,
+  speakText,
+} from "@/lib/speech";
 
 interface ParentHubProps {
   parentName: string;
@@ -61,7 +62,6 @@ interface ParentHubProps {
 
 export type ParentTab =
   | "settings"
-  | "voicelab"
   | "boards"
   | "diary"
   | "routine"
@@ -87,17 +87,16 @@ export function ParentHub({
   const [tab, setTab] = useState<ParentTab>(initialTab);
   const [saving, setSaving] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
-  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
 
-  // Child settings form state
+  // Child settings form state (universal Samantha voice locked across the entire app)
   const [form, setForm] = useState({
     name: activeChild.name,
     age: String(activeChild.age),
     parentPin: activeChild.parentPin,
-    voiceLocale: activeChild.voiceLocale as "en-GB" | "en-US",
-    voiceName: activeChild.voiceName ?? "",
-    voiceEngine: (activeChild.voiceEngine as "auto" | "neural" | "device") || "auto",
-    voicePersona: activeChild.voicePersona || "warm-uk-gentle",
+    voiceLocale: "en-US" as "en-GB" | "en-US",
+    voiceName: "",
+    voiceEngine: "device" as "auto" | "neural" | "device",
+    voicePersona: "warm-us-gentle",
     voiceRate: activeChild.voiceRate,
     voicePitch: activeChild.voicePitch,
     gridCols: activeChild.gridCols,
@@ -152,10 +151,10 @@ export function ParentHub({
       name: activeChild.name,
       age: String(activeChild.age),
       parentPin: activeChild.parentPin,
-      voiceLocale: activeChild.voiceLocale as "en-GB" | "en-US",
-      voiceName: activeChild.voiceName ?? "",
-      voiceEngine: (activeChild.voiceEngine as "auto" | "neural" | "device") || "auto",
-      voicePersona: activeChild.voicePersona || "warm-uk-gentle",
+      voiceLocale: "en-US",
+      voiceName: "",
+      voiceEngine: "device",
+      voicePersona: "warm-us-gentle",
       voiceRate: activeChild.voiceRate,
       voicePitch: activeChild.voicePitch,
       gridCols: activeChild.gridCols,
@@ -173,14 +172,6 @@ export function ParentHub({
       passportEmergency: activeChild.passportEmergency,
     });
   }, [activeChild]);
-
-  useEffect(() => {
-    const loadVoices = () => setVoices(getAvailableVoices());
-    loadVoices();
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      window.speechSynthesis.onvoiceschanged = loadVoices;
-    }
-  }, []);
 
   function flashStatus(msg: string) {
     setStatusMsg(msg);
@@ -209,6 +200,7 @@ export function ParentHub({
         const data = await res.json();
         flashStatus(data.error || "Could not save settings");
       } else {
+        resetSpeechSession();
         await onRefresh(activeChild.id);
         flashStatus("Saved changes for " + form.name);
       }
@@ -414,10 +406,6 @@ export function ParentHub({
     .filter((t) => t.boardKey === "core" && !t.isHidden)
     .sort((a, b) => a.position - b.position);
 
-  const englishVoices = voices.filter((v) =>
-    v.lang.toLowerCase().startsWith("en")
-  );
-
   return (
     <div className="flex flex-col gap-5">
       {/* ── Parent Hub Header ── */}
@@ -425,7 +413,10 @@ export function ParentHub({
         <div className="flex items-center gap-3">
           <button
             type="button"
-            onClick={onClose}
+            onClick={() => {
+              resetSpeechSession();
+              onClose();
+            }}
             className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--kv-brand)] hover:bg-[var(--kv-brand-dark)] text-white px-4 py-2.5 text-sm font-semibold cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" />
@@ -474,10 +465,9 @@ export function ParentHub({
       )}
 
       {/* ── Sub-Navigation ── */}
-      <div className="no-print grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+      <div className="no-print grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
         {[
           { id: "settings" as const, label: "Sensory & Voice", icon: Sliders },
-          { id: "voicelab" as const, label: "Voice Lab (A/B)", icon: Sparkles },
           { id: "boards" as const, label: "Customise Tiles", icon: Grid },
           { id: "diary" as const, label: "Daily Diary", icon: BookHeart },
           { id: "routine" as const, label: "First–Then & Routine", icon: CalendarClock },
@@ -660,106 +650,43 @@ export function ParentHub({
               ))}
             </div>
 
-            {/* Voice & Accent Studio */}
+            {/* Universal Samantha Voice Settings */}
             <div className="pt-3 border-t border-[var(--kv-border)] flex flex-col gap-3">
-              <div className="flex items-center justify-between">
-                <h3 className="font-semibold text-base text-[var(--kv-ink)]">
-                  Voice & Accent Settings
-                </h3>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-semibold text-base text-[var(--kv-ink)]">
+                    Universal Voice — Eve (Offline Studio Audio)
+                  </h3>
+                  <p className="text-xs text-[var(--kv-ink-muted)]">
+                    Pre-generated ElevenLabs studio MP3 clips cached offline across Talk, Calm, Routine, Phonics, Diary & SOS for instant speech with zero API latency.
+                  </p>
+                </div>
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={() => {
+                    resetSpeechSession();
                     speakText(
-                      `Hello! My name is ${form.name}, and this is my KindVoice board.`,
-                      {
-                        locale: form.voiceLocale,
-                        voiceName: form.voiceName || null,
-                        voiceEngine: form.voiceEngine,
-                        voicePersona: form.voicePersona,
-                        context: "diary",
-                        rate: form.voiceRate,
-                        pitch: form.voicePitch,
-                      }
-                    )
-                  }
+                      "Hello! This is my KindVoice board.",
+                      buildChildSpeechOptions(
+                        {
+                          ...form,
+                          voicePersona: "eve-static-calm",
+                          voiceLocale: "en-US",
+                          voiceEngine: "static",
+                          voiceName: null,
+                        },
+                        "aac"
+                      )
+                    );
+                  }}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--kv-brand-soft)] text-[var(--kv-brand-dark)] px-3.5 py-1.5 text-sm font-semibold cursor-pointer"
                 >
                   <Volume2 className="w-4 h-4" />
-                  Test Voice
+                  Test Eve
                 </button>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <label className="flex flex-col gap-1 text-sm font-semibold">
-                  Voice Engine Mode
-                  <select
-                    value={form.voiceEngine}
-                    onChange={(e) =>
-                      setForm({
-                        ...form,
-                        voiceEngine: e.target.value as "auto" | "neural" | "device",
-                      })
-                    }
-                    className="rounded-xl border-2 border-[var(--kv-border)] bg-[var(--kv-bg)] px-3 py-2 text-sm"
-                  >
-                    <option value="auto">Warm Natural Voice (Auto + Offline Fallback)</option>
-                    <option value="neural">Prefer Cloud Neural Voice (Cached)</option>
-                    <option value="device">Device Voice Only (100% Offline)</option>
-                  </select>
-                </label>
-
-                <label className="flex flex-col gap-1 text-sm font-semibold">
-                  Warm Voice Persona
-                  <select
-                    value={form.voicePersona}
-                    onChange={(e) =>
-                      setForm({ ...form, voicePersona: e.target.value })
-                    }
-                    className="rounded-xl border-2 border-[var(--kv-border)] bg-[var(--kv-bg)] px-3 py-2 text-sm"
-                  >
-                    {VOICE_PERSONAS.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <label className="flex flex-col gap-1 text-sm font-semibold">
-                  Default Accent & Phonics
-                  <select
-                    value={form.voiceLocale}
-                    onChange={(e) =>
-                      setForm({
-                        ...form,
-                        voiceLocale: e.target.value as "en-GB" | "en-US",
-                      })
-                    }
-                    className="rounded-xl border-2 border-[var(--kv-border)] bg-[var(--kv-bg)] px-3 py-2 text-sm"
-                  >
-                    <option value="en-GB">UK English (en-GB)</option>
-                    <option value="en-US">US English (en-US)</option>
-                  </select>
-                </label>
-
-                <label className="flex flex-col gap-1 text-sm font-semibold">
-                  Device Voice Override (Optional)
-                  <select
-                    value={form.voiceName}
-                    onChange={(e) =>
-                      setForm({ ...form, voiceName: e.target.value })
-                    }
-                    className="rounded-xl border-2 border-[var(--kv-border)] bg-[var(--kv-bg)] px-3 py-2 text-sm"
-                  >
-                    <option value="">Auto-pick warmest {form.voiceLocale} voice</option>
-                    {englishVoices.map((v) => (
-                      <option key={v.name} value={v.name}>
-                        {v.name} ({v.lang})
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
                 <label className="flex flex-col gap-1 text-sm font-semibold">
                   Speaking Speed: {form.voiceRate.toFixed(2)}×
                   <input
@@ -849,28 +776,6 @@ export function ParentHub({
             </button>
           </form>
         </div>
-      )}
-
-      {/* ── TAB 1B: BLIND A/B VOICE EVALUATION LAB ── */}
-      {tab === "voicelab" && (
-        <ParentVoiceLab
-          activeChild={activeChild}
-          onPromotePersona={async (personaId) => {
-            const res = await fetch(`/api/children/${activeChild.id}`, {
-              method: "PATCH",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                voicePersona: personaId,
-                voiceName: null,
-              }),
-            });
-            if (res.ok) {
-              await onRefresh(activeChild.id);
-              flashStatus(`Promoted new warm voice for ${activeChild.name}!`);
-            }
-          }}
-          onFlashStatus={flashStatus}
-        />
       )}
 
       {/* ── TAB 2: CUSTOMISE AAC BOARDS (Private Photo Upload + Voice Clip Recorder!) ── */}
@@ -1088,73 +993,127 @@ export function ParentHub({
         />
       )}
 
-      {/* ── TAB 3: FIRST–THEN QUICK EDITOR ── */}
+      {/* ── TAB 3: FIRST–THEN & VISUAL SCHEDULES MANAGER ── */}
       {tab === "routine" && (
-        <form
-          onSubmit={saveFirstThen}
-          className="no-print rounded-2xl border-2 border-[var(--kv-border)] bg-[var(--kv-surface)] p-5 max-w-2xl flex flex-col gap-4"
-        >
-          <h2 className="font-[family-name:var(--font-display)] text-xl font-semibold text-[var(--kv-ink)]">
-            Update First – Then Board
-          </h2>
-          <p className="text-sm text-[var(--kv-ink-muted)]">
-            Quickly set what is happening now and the motivating reward right after to ease tricky transitions.
-          </p>
+        <div className="no-print flex flex-col gap-5 max-w-3xl">
+          <form
+            onSubmit={saveFirstThen}
+            className="rounded-2xl border-2 border-[var(--kv-border)] bg-[var(--kv-surface)] p-5 flex flex-col gap-4"
+          >
+            <h2 className="font-[family-name:var(--font-display)] text-xl font-semibold text-[var(--kv-ink)]">
+              Update First – Then Board
+            </h2>
+            <p className="text-sm text-[var(--kv-ink-muted)]">
+              Quickly set what is happening now and the motivating reward right after to ease tricky transitions.
+            </p>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="rounded-xl bg-[#FEF6D8] border-2 border-[#D99B16] p-4 flex flex-col gap-3">
-              <span className="text-xs font-bold uppercase text-[#3B2B04]">
-                1. FIRST (Now)
-              </span>
-              <input
-                value={firstLabel}
-                onChange={(e) => setFirstLabel(e.target.value)}
-                className="rounded-xl border border-[#D99B16] bg-white px-3 py-2 text-sm text-[#16242B]"
-              />
-              <select
-                value={firstSymbol}
-                onChange={(e) => setFirstSymbol(e.target.value)}
-                className="rounded-xl border border-[#D99B16] bg-white px-3 py-2 text-sm text-[#16242B]"
-              >
-                {SYMBOL_CATALOG.map((s) => (
-                  <option key={s.key} value={s.key}>
-                    {s.label}
-                  </option>
-                ))}
-              </select>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="rounded-xl bg-[#FEF6D8] border-2 border-[#D99B16] p-4 flex flex-col gap-3">
+                <span className="text-xs font-bold uppercase text-[#3B2B04]">
+                  1. FIRST (Now)
+                </span>
+                <input
+                  value={firstLabel}
+                  onChange={(e) => setFirstLabel(e.target.value)}
+                  className="rounded-xl border border-[#D99B16] bg-white px-3 py-2 text-sm text-[#16242B]"
+                />
+                <select
+                  value={firstSymbol}
+                  onChange={(e) => setFirstSymbol(e.target.value)}
+                  className="rounded-xl border border-[#D99B16] bg-white px-3 py-2 text-sm text-[#16242B]"
+                >
+                  {SYMBOL_CATALOG.map((s) => (
+                    <option key={s.key} value={s.key}>
+                      {s.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="rounded-xl bg-[#E0EFFE] border-2 border-[#3B82F6] p-4 flex flex-col gap-3">
+                <span className="text-xs font-bold uppercase text-[#0F2952]">
+                  2. THEN (Reward / Next)
+                </span>
+                <input
+                  value={thenLabel}
+                  onChange={(e) => setThenLabel(e.target.value)}
+                  className="rounded-xl border border-[#3B82F6] bg-white px-3 py-2 text-sm text-[#16242B]"
+                />
+                <select
+                  value={thenSymbol}
+                  onChange={(e) => setThenSymbol(e.target.value)}
+                  className="rounded-xl border border-[#3B82F6] bg-white px-3 py-2 text-sm text-[#16242B]"
+                >
+                  {SYMBOL_CATALOG.map((s) => (
+                    <option key={s.key} value={s.key}>
+                      {s.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
 
-            <div className="rounded-xl bg-[#E0EFFE] border-2 border-[#3B82F6] p-4 flex flex-col gap-3">
-              <span className="text-xs font-bold uppercase text-[#0F2952]">
-                2. THEN (Reward / Next)
-              </span>
-              <input
-                value={thenLabel}
-                onChange={(e) => setThenLabel(e.target.value)}
-                className="rounded-xl border border-[#3B82F6] bg-white px-3 py-2 text-sm text-[#16242B]"
-              />
-              <select
-                value={thenSymbol}
-                onChange={(e) => setThenSymbol(e.target.value)}
-                className="rounded-xl border border-[#3B82F6] bg-white px-3 py-2 text-sm text-[#16242B]"
-              >
-                {SYMBOL_CATALOG.map((s) => (
-                  <option key={s.key} value={s.key}>
-                    {s.label}
-                  </option>
+            <button
+              type="submit"
+              disabled={saving}
+              className="self-start rounded-xl bg-[var(--kv-brand)] hover:bg-[var(--kv-brand-dark)] text-white px-6 py-2.5 font-semibold text-sm cursor-pointer"
+            >
+              Save First–Then Board
+            </button>
+          </form>
+
+          {/* Manage All Visual Schedules (Add / Delete Default or Custom) */}
+          <div className="rounded-2xl border-2 border-[var(--kv-border)] bg-[var(--kv-surface)] p-5 flex flex-col gap-3">
+            <h2 className="font-[family-name:var(--font-display)] text-xl font-semibold text-[var(--kv-ink)]">
+              Visual Schedules ({schedules.filter((s) => s.kind === "schedule").length})
+            </h2>
+            <p className="text-sm text-[var(--kv-ink-muted)]">
+              Remove any default schedule you don’t need, or use <strong>Edit Page</strong> directly on the Routine tab to add, rename, reorder, and customize every step.
+            </p>
+            <div className="flex flex-col gap-2">
+              {schedules
+                .filter((s) => s.kind === "schedule")
+                .map((sched) => (
+                  <div
+                    key={sched.id}
+                    className="flex items-center justify-between gap-3 rounded-xl border-2 border-[var(--kv-border)] bg-[var(--kv-bg)] px-4 py-3"
+                  >
+                    <div>
+                      <p className="font-semibold text-sm text-[var(--kv-ink)]">
+                        {sched.title}
+                      </p>
+                      <p className="text-xs text-[var(--kv-ink-muted)]">
+                        {sched.stepsJson.length} steps:{" "}
+                        {sched.stepsJson
+                          .slice(0, 4)
+                          .map((st) => st.label)
+                          .join(" → ")}
+                        {sched.stepsJson.length > 4 ? "…" : ""}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (!window.confirm(`Delete "${sched.title}" schedule?`)) return;
+                        const res = await fetch(
+                          `/api/schedules?id=${encodeURIComponent(sched.id)}&childId=${encodeURIComponent(activeChild.id)}`,
+                          { method: "DELETE" }
+                        );
+                        if (res.ok) {
+                          flashStatus(`Deleted "${sched.title}" schedule.`);
+                          await onRefresh(activeChild.id);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100 cursor-pointer shrink-0"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Delete
+                    </button>
+                  </div>
                 ))}
-              </select>
             </div>
           </div>
-
-          <button
-            type="submit"
-            disabled={saving}
-            className="self-start rounded-xl bg-[var(--kv-brand)] hover:bg-[var(--kv-brand-dark)] text-white px-6 py-2.5 font-semibold text-sm cursor-pointer"
-          >
-            Save First–Then Board
-          </button>
-        </form>
+        </div>
       )}
 
       {/* ── TAB 4: COMMUNICATION PASSPORT & PRINTABLE LAMINATED BOARD ── */}

@@ -4,6 +4,56 @@ import { z } from "zod";
 import { getAuthenticatedSession, verifyChildOwnership } from "@/lib/api-auth";
 import { getDb, childProfile } from "@/db";
 
+const customCalmItemSchema = z.object({
+  id: z.string().min(1).max(80),
+  label: z.string().min(1).max(80),
+  spoken: z.string().min(1).max(240),
+  symbolKey: z.string().max(50).optional(),
+});
+
+const customPhonicsWordSchema = z.object({
+  id: z.string().min(1).max(80),
+  word: z.string().min(1).max(40),
+  phase: z.union([z.literal(2), z.literal(3), z.literal(4), z.literal(5)]),
+  chunks: z.array(z.string().min(1).max(8)).min(1).max(16),
+  symbolKey: z.string().min(1).max(50),
+  hint: z.string().max(160),
+});
+
+const customPhonicsCardSchema = z.object({
+  key: z.string().min(1).max(80),
+  phase: z.union([z.literal(2), z.literal(3), z.literal(4), z.literal(5)]),
+  grapheme: z.string().min(1).max(12),
+  exampleWord: z.string().min(1).max(40),
+  spokenPrompt: z.string().min(1).max(120),
+  symbolKey: z.string().min(1).max(50),
+  color: z.string().min(1).max(20),
+  isDigraph: z.boolean().optional(),
+});
+
+const customConfigSchema = z
+  .object({
+    sosCards: z
+      .array(
+        z.object({
+          id: z.string().min(1).max(80),
+          label: z.string().min(1).max(80),
+          spoken: z.string().min(1).max(240),
+        })
+      )
+      .max(20)
+      .optional(),
+    zoneStrategies: z.record(z.string(), z.array(customCalmItemSchema).max(12)).optional(),
+    sensoryComforts: z.array(customCalmItemSchema).max(20).optional(),
+    waitingIdeas: z.array(z.string().min(1).max(100)).max(16).optional(),
+    customPhonicsWords: z.array(customPhonicsWordSchema).max(80).optional(),
+    hiddenPhonicsWords: z.array(z.string().min(1).max(40)).max(100).optional(),
+    customPhonicsCards: z.array(customPhonicsCardSchema).max(80).optional(),
+    hiddenPhonicsCards: z.array(z.string().min(1).max(80)).max(100).optional(),
+  })
+  .nullable()
+  .optional();
+
 const updateChildSchema = z.object({
   name: z.string().min(1).max(60).optional(),
   age: z.number().int().min(1).max(25).optional(),
@@ -29,6 +79,7 @@ const updateChildSchema = z.object({
   passportTriggers: z.string().max(2000).optional(),
   passportCalmers: z.string().max(2000).optional(),
   passportEmergency: z.string().max(2000).optional(),
+  customConfigJson: customConfigSchema,
   isActive: z.boolean().optional(),
 });
 

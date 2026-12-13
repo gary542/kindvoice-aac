@@ -1,22 +1,36 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   Activity,
-  Droplets,
-  Headphones,
-  HeartHandshake,
-  Leaf,
-  Moon,
-  ShieldAlert,
+  Pencil,
+  Plus,
+  RotateCcw,
+  Trash2,
   Volume2,
   Wind,
 } from "lucide-react";
-import type { ChildProfileRow } from "@/db/schema";
-import { playEnvironmentalSynth, speakText } from "@/lib/speech";
+import type {
+  ChildCustomConfig,
+  ChildProfileRow,
+  CustomCalmItem,
+} from "@/db/schema";
+import { AacSymbol, SYMBOL_CATALOG } from "@/components/AacSymbol";
+import {
+  buildChildSpeechOptions,
+  playEnvironmentalSynth,
+  speakText,
+  stopSpeaking,
+} from "@/lib/speech";
+import { prewarmPhrases } from "@/lib/speech-prewarm";
 
 interface CalmPainToolkitProps {
   child: ChildProfileRow;
+  editMode?: boolean;
+  onRequestEditMode?: () => void;
+  onUpdateCustomConfig: (
+    updater: (prev: ChildCustomConfig) => ChildCustomConfig
+  ) => Promise<void>;
   onLogEvent: (
     eventType: "zone" | "pain" | "sos",
     summary: string,
@@ -96,16 +110,22 @@ const BODY_PARTS = [
   { id: "feet", label: "Feet", spoken: "My feet hurt or my shoes feel tight", x: 110, y: 268, r: 18 },
 ];
 
-const SENSORY_COMFORTS = [
-  { label: "Ear defenders", spoken: "I need my ear defenders please", icon: Headphones },
-  { label: "Quiet corner", spoken: "I want to go to the quiet corner", icon: Leaf },
-  { label: "Drink of water", spoken: "Can I have a cold drink of water please?", icon: Droplets },
-  { label: "Dim the lights", spoken: "The lights are too bright. Please dim the lights.", icon: Moon },
-  { label: "Deep pressure / hug", spoken: "I would like a firm hug or weighted blanket", icon: HeartHandshake },
-  { label: "Clothes feel itchy", spoken: "My clothes or label feel itchy and uncomfortable", icon: ShieldAlert },
+const DEFAULT_SENSORY_COMFORTS: CustomCalmItem[] = [
+  { id: "sc-ear", label: "Ear defenders", spoken: "I need my ear defenders please", symbolKey: "headphones" },
+  { id: "sc-quiet", label: "Quiet corner", spoken: "I want to go to the quiet corner", symbolKey: "leaf-calm" },
+  { id: "sc-water", label: "Drink of water", spoken: "Can I have a cold drink of water please?", symbolKey: "water" },
+  { id: "sc-lights", label: "Dim the lights", spoken: "The lights are too bright. Please dim the lights.", symbolKey: "moon-sleep" },
+  { id: "sc-hug", label: "Deep pressure / hug", spoken: "I would like a firm hug or weighted blanket", symbolKey: "hug" },
+  { id: "sc-itchy", label: "Clothes feel itchy", spoken: "My clothes or label feel itchy and uncomfortable", symbolKey: "bandage" },
 ];
 
-export function CalmPainToolkit({ child, onLogEvent }: CalmPainToolkitProps) {
+export function CalmPainToolkit({
+  child,
+  editMode = false,
+  onRequestEditMode,
+  onUpdateCustomConfig,
+  onLogEvent,
+}: CalmPainToolkitProps) {
   const [selectedZone, setSelectedZone] = useState<string>("yellow");
   const [selectedPart, setSelectedPart] = useState<string | null>(null);
   const [painLevel, setPainLevel] = useState<"a little" | "a lot">("a little");
@@ -114,15 +134,140 @@ export function CalmPainToolkit({ child, onLogEvent }: CalmPainToolkitProps) {
     "Breathe in slowly…"
   );
 
-  const speechOpts = {
-    locale: child.voiceLocale,
-    voiceName: child.voiceName,
-    voiceEngine: child.voiceEngine,
-    voicePersona: child.voicePersona,
-    context: "calm" as const,
-    rate: Math.max(0.75, child.voiceRate - 0.05),
-    pitch: child.voicePitch,
-  };
+  // Inline Edit Mode forms for Calm page
+  const [newStrategyLabel, setNewStrategyLabel] = useState("");
+  const [newStrategySpoken, setNewStrategySpoken] = useState("");
+  const [newComfortLabel, setNewComfortLabel] = useState("");
+  const [newComfortSpoken, setNewComfortSpoken] = useState("");
+  const [newComfortSymbol, setNewComfortSymbol] = useState("leaf-calm");
+
+  const sensoryComforts = useMemo<CustomCalmItem[]>(() => {
+    const custom = child.customConfigJson?.sensoryComforts;
+    return custom && custom.length > 0 ? custom : DEFAULT_SENSORY_COMFORTS;
+  }, [child.customConfigJson?.sensoryComforts]);
+
+  const activeZone = ZONES.find((z) => z.id === selectedZone) ?? ZONES[1];
+
+  const activeZoneStrategies = useMemo<CustomCalmItem[]>(() => {
+    const custom = child.customConfigJson?.zoneStrategies?.[activeZone.id];
+    if (custom) return custom;
+    return activeZone.strategies.map((s, idx) => ({
+      id: `${activeZone.id}-default-${idx}`,
+      label: s.label,
+      spoken: s.spoken,
+    }));
+  }, [child.customConfigJson?.zoneStrategies, activeZone]);
+
+  async function handleAddZoneStrategy(e: React.FormEvent) {
+    e.preventDefault();
+    const label = newStrategyLabel.trim();
+    if (!label) return;
+    const spoken = newStrategySpoken.trim() || label;
+    const nextItem: CustomCalmItem = {
+      id: `zs-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      label,
+      spoken,
+    };
+    await onUpdateCustomConfig((prev) => ({
+      ...prev,
+      zoneStrategies: {
+        ...(prev.zoneStrategies ?? {}),
+        [activeZone.id]: [...activeZoneStrategies, nextItem],
+      },
+    }));
+    setNewStrategyLabel("");
+    setNewStrategySpoken("");
+  }
+
+  async function handleDeleteZoneStrategy(id: string) {
+    const next = activeZoneStrategies.filter((s) => s.id !== id);
+    await onUpdateCustomConfig((prev) => ({
+      ...prev,
+      zoneStrategies: {
+        ...(prev.zoneStrategies ?? {}),
+        [activeZone.id]: next,
+      },
+    }));
+  }
+
+  async function handleResetZoneStrategies() {
+    await onUpdateCustomConfig((prev) => {
+      const nextZones = { ...(prev.zoneStrategies ?? {}) };
+      delete nextZones[activeZone.id];
+      return { ...prev, zoneStrategies: nextZones };
+    });
+  }
+
+  async function handleAddSensoryComfort(e: React.FormEvent) {
+    e.preventDefault();
+    const label = newComfortLabel.trim();
+    if (!label) return;
+    const spoken = newComfortSpoken.trim() || `I would like ${label.toLowerCase()} please`;
+    const nextItem: CustomCalmItem = {
+      id: `sc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      label,
+      spoken,
+      symbolKey: newComfortSymbol,
+    };
+    await onUpdateCustomConfig((prev) => ({
+      ...prev,
+      sensoryComforts: [...sensoryComforts, nextItem],
+    }));
+    setNewComfortLabel("");
+    setNewComfortSpoken("");
+    setNewComfortSymbol("leaf-calm");
+  }
+
+  async function handleDeleteSensoryComfort(id: string) {
+    const next = sensoryComforts.filter((c) => c.id !== id);
+    await onUpdateCustomConfig((prev) => ({
+      ...prev,
+      sensoryComforts: next,
+    }));
+  }
+
+  async function handleResetSensoryComforts() {
+    await onUpdateCustomConfig((prev) => ({
+      ...prev,
+      sensoryComforts: undefined,
+    }));
+  }
+
+  const speechOpts = useMemo(
+    () => buildChildSpeechOptions(child, "calm"),
+    [
+      child.voiceLocale,
+      child.voiceName,
+      child.voiceEngine,
+      child.voicePersona,
+      child.voiceRate,
+      child.voicePitch,
+    ]
+  );
+
+  // Pre-warm calm zone cards, breathing prompts & sensory comforts for instant <5ms playback
+  useEffect(() => {
+    const controller = new AbortController();
+    const items = [
+      { text: "Breathe in slowly", context: "calm" as const },
+      { text: "Breathe out gently", context: "calm" as const },
+      ...ZONES.map((z) => ({ text: z.spoken, context: "calm" as const })),
+      ...ZONES.flatMap((z) =>
+        z.strategies.map((s) => ({ text: s.spoken, context: "calm" as const }))
+      ),
+      ...sensoryComforts.map((c) => ({ text: c.spoken, context: "calm" as const })),
+      ...BODY_PARTS.slice(0, 8).map((p) => ({
+        text: `${p.spoken}.`,
+        context: "calm" as const,
+      })),
+    ];
+    void prewarmPhrases(items, speechOpts, {
+      concurrency: 2,
+      synthesizeMissing: 2,
+      signal: controller.signal,
+    });
+    return () => controller.abort();
+  }, [speechOpts, sensoryComforts]);
 
   useEffect(() => {
     if (!breathingActive) return;
@@ -137,11 +282,11 @@ export function CalmPainToolkit({ child, onLogEvent }: CalmPainToolkitProps) {
       speakText(inhale ? "Breathe in slowly" : "Breathe out gently", speechOpts);
     }, 4000);
 
-    return () => clearInterval(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [breathingActive]);
-
-  const activeZone = ZONES.find((z) => z.id === selectedZone) ?? ZONES[1];
+    return () => {
+      clearInterval(timer);
+      stopSpeaking();
+    };
+  }, [breathingActive, speechOpts]);
 
   function handleSelectZone(zone: (typeof ZONES)[number]) {
     setSelectedZone(zone.id);
@@ -171,7 +316,7 @@ export function CalmPainToolkit({ child, onLogEvent }: CalmPainToolkitProps) {
       {/* ── Left Column: Zones of Regulation + Guided Breathing ── */}
       <div className="lg:col-span-7 flex flex-col gap-5">
         <section className="rounded-2xl border-2 border-[var(--kv-border)] bg-[var(--kv-surface)] p-4 sm:p-5">
-          <div className="flex items-center justify-between gap-2 mb-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
             <div>
               <h2 className="font-[family-name:var(--font-display)] text-xl font-semibold text-[var(--kv-ink)]">
                 How does my body feel right now?
@@ -180,6 +325,16 @@ export function CalmPainToolkit({ child, onLogEvent }: CalmPainToolkitProps) {
                 Tap a colour zone to tell mum, dad, or teacher how you feel.
               </p>
             </div>
+            {!editMode && onRequestEditMode && (
+              <button
+                type="button"
+                onClick={onRequestEditMode}
+                className="inline-flex items-center gap-1 rounded-xl border border-[var(--kv-brand)]/40 bg-[var(--kv-brand-soft)] px-3 py-1.5 text-xs font-semibold text-[var(--kv-brand-dark)] cursor-pointer"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                Edit Calmers
+              </button>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-3">
@@ -215,27 +370,81 @@ export function CalmPainToolkit({ child, onLogEvent }: CalmPainToolkitProps) {
 
           {/* Tailored Calming Strategies for Active Zone */}
           <div className="mt-4 pt-4 border-t border-[var(--kv-border)]">
-            <p className="text-sm font-semibold text-[var(--kv-ink)] mb-2.5">
-              Helpful choices for the {activeZone.name}:
-            </p>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-              {activeZone.strategies.map((s) => (
+            <div className="flex items-center justify-between gap-2 mb-2.5">
+              <p className="text-sm font-semibold text-[var(--kv-ink)]">
+                Helpful choices for the {activeZone.name}:
+              </p>
+              {editMode && child.customConfigJson?.zoneStrategies?.[activeZone.id] && (
                 <button
-                  key={s.label}
                   type="button"
-                  onClick={() => {
-                    speakText(s.spoken, speechOpts);
-                    onLogEvent("zone", `Strategy chosen: ${s.label}`, {
-                      zone: activeZone.id,
-                    });
-                  }}
-                  className="aac-tile rounded-xl border-2 border-[var(--kv-border)] bg-[var(--kv-bg)] hover:border-[var(--kv-brand)] px-3.5 py-3 text-left font-semibold text-sm text-[var(--kv-ink)] flex items-center justify-between gap-2 cursor-pointer"
+                  onClick={handleResetZoneStrategies}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--kv-brand)] hover:underline cursor-pointer"
                 >
-                  <span>{s.label}</span>
-                  <Volume2 className="w-4 h-4 text-[var(--kv-brand)] shrink-0" />
+                  <RotateCcw className="w-3 h-3" />
+                  Restore defaults
                 </button>
+              )}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              {activeZoneStrategies.map((s) => (
+                <div key={s.id} className="relative">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      speakText(s.spoken, speechOpts);
+                      onLogEvent("zone", `Strategy chosen: ${s.label}`, {
+                        zone: activeZone.id,
+                      });
+                    }}
+                    className="w-full aac-tile rounded-xl border-2 border-[var(--kv-border)] bg-[var(--kv-bg)] hover:border-[var(--kv-brand)] px-3.5 py-3 text-left font-semibold text-sm text-[var(--kv-ink)] flex items-center justify-between gap-2 cursor-pointer"
+                  >
+                    <span className="pr-5">{s.label}</span>
+                    {!editMode && (
+                      <Volume2 className="w-4 h-4 text-[var(--kv-brand)] shrink-0" />
+                    )}
+                  </button>
+                  {editMode && (
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteZoneStrategy(s.id)}
+                      aria-label={`Delete ${s.label}`}
+                      className="absolute top-2 right-2 rounded-lg bg-red-50 border border-red-200 p-1 text-red-700 hover:bg-red-100 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
               ))}
             </div>
+            {editMode && (
+              <form
+                onSubmit={handleAddZoneStrategy}
+                className="mt-3 rounded-xl border-2 border-dashed border-[var(--kv-brand)]/50 bg-[var(--kv-bg)] p-3 grid grid-cols-1 sm:grid-cols-3 gap-2"
+              >
+                <input
+                  type="text"
+                  required
+                  value={newStrategyLabel}
+                  onChange={(e) => setNewStrategyLabel(e.target.value)}
+                  placeholder={`Add ${activeZone.name} choice`}
+                  className="rounded-lg border border-[var(--kv-border)] bg-[var(--kv-surface)] px-2.5 py-1.5 text-xs font-medium"
+                />
+                <input
+                  type="text"
+                  value={newStrategySpoken}
+                  onChange={(e) => setNewStrategySpoken(e.target.value)}
+                  placeholder="Spoken phrase (optional)"
+                  className="rounded-lg border border-[var(--kv-border)] bg-[var(--kv-surface)] px-2.5 py-1.5 text-xs"
+                />
+                <button
+                  type="submit"
+                  className="inline-flex items-center justify-center gap-1 rounded-lg bg-[var(--kv-brand)] text-white px-3 py-1.5 text-xs font-semibold cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Add Choice
+                </button>
+              </form>
+            )}
           </div>
         </section>
 
@@ -269,28 +478,95 @@ export function CalmPainToolkit({ child, onLogEvent }: CalmPainToolkitProps) {
             </div>
 
             <div className="sm:col-span-3">
-              <h3 className="font-[family-name:var(--font-display)] text-lg font-semibold text-[var(--kv-ink)] mb-2.5">
-                What will help me feel calmer?
-              </h3>
+              <div className="flex items-center justify-between gap-2 mb-2.5">
+                <h3 className="font-[family-name:var(--font-display)] text-lg font-semibold text-[var(--kv-ink)]">
+                  What will help me feel calmer?
+                </h3>
+                {editMode && child.customConfigJson?.sensoryComforts && (
+                  <button
+                    type="button"
+                    onClick={handleResetSensoryComforts}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--kv-brand)] hover:underline cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    Restore defaults
+                  </button>
+                )}
+              </div>
               <div className="grid grid-cols-2 gap-2.5">
-                {SENSORY_COMFORTS.map((item) => {
-                  const Icon = item.icon;
-                  return (
+                {sensoryComforts.map((item) => (
+                  <div key={item.id} className="relative">
                     <button
-                      key={item.label}
                       type="button"
                       onClick={() => {
                         speakText(item.spoken, speechOpts);
                         onLogEvent("zone", `Sensory request: ${item.label}`);
                       }}
-                      className="aac-tile flex items-center gap-2.5 rounded-xl border-2 border-[var(--kv-border)] bg-[var(--kv-bg)] hover:border-[var(--kv-brand)] p-3 text-left text-sm font-semibold text-[var(--kv-ink)] cursor-pointer"
+                      className="w-full aac-tile flex items-center gap-2.5 rounded-xl border-2 border-[var(--kv-border)] bg-[var(--kv-bg)] hover:border-[var(--kv-brand)] p-3 text-left text-sm font-semibold text-[var(--kv-ink)] cursor-pointer"
                     >
-                      <Icon className="w-5 h-5 text-[var(--kv-brand)] shrink-0" />
-                      <span className="leading-tight">{item.label}</span>
+                      <AacSymbol
+                        symbolKey={item.symbolKey || "leaf-calm"}
+                        size={20}
+                      />
+                      <span className="leading-tight pr-5">{item.label}</span>
                     </button>
-                  );
-                })}
+                    {editMode && (
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteSensoryComfort(item.id)}
+                        aria-label={`Delete ${item.label}`}
+                        className="absolute top-2 right-2 rounded-lg bg-red-50 border border-red-200 p-1 text-red-700 hover:bg-red-100 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                ))}
               </div>
+              {editMode && (
+                <form
+                  onSubmit={handleAddSensoryComfort}
+                  className="mt-3 rounded-xl border-2 border-dashed border-[var(--kv-brand)]/50 bg-[var(--kv-bg)] p-3 flex flex-col gap-2"
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      required
+                      value={newComfortLabel}
+                      onChange={(e) => setNewComfortLabel(e.target.value)}
+                      placeholder="Comfort item (e.g. Weighted blanket, Chewelry)"
+                      className="rounded-lg border border-[var(--kv-border)] bg-[var(--kv-surface)] px-2.5 py-1.5 text-xs font-medium"
+                    />
+                    <select
+                      value={newComfortSymbol}
+                      onChange={(e) => setNewComfortSymbol(e.target.value)}
+                      className="rounded-lg border border-[var(--kv-border)] bg-[var(--kv-surface)] px-2.5 py-1.5 text-xs"
+                    >
+                      {SYMBOL_CATALOG.map((s) => (
+                        <option key={s.key} value={s.key}>
+                          {s.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={newComfortSpoken}
+                      onChange={(e) => setNewComfortSpoken(e.target.value)}
+                      placeholder="Spoken sentence (optional)"
+                      className="flex-1 rounded-lg border border-[var(--kv-border)] bg-[var(--kv-surface)] px-2.5 py-1.5 text-xs"
+                    />
+                    <button
+                      type="submit"
+                      className="inline-flex items-center gap-1 rounded-lg bg-[var(--kv-brand)] text-white px-3 py-1.5 text-xs font-semibold cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Add
+                    </button>
+                  </div>
+                </form>
+              )}
             </div>
           </div>
         </section>
