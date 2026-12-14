@@ -47,6 +47,10 @@ export interface StaticAudioSpec {
   hasOverride: boolean;
   /** Relative public path `/audio/<id>.mp3` */
   audioPath: string;
+  /** Optional model override (e.g. `eleven_v4` with `languageCode: "en"` for pure English phonics) */
+  modelOverride?: "eleven_v4";
+  /** Optional text normalization control (`"off"` keeps `ssss`/`ffff` as pure hiss/breath) */
+  applyTextNormalization?: "auto" | "on" | "off";
 }
 
 export const ELEVENLABS_VOICE_NAME = "Eve";
@@ -187,12 +191,42 @@ export const PHONICS_INLINE_CUE: Record<string, string> = {
 };
 
 /**
- * Explicit exact-string overrides for specific phonics card IDs (QA tuned in ElevenLabs).
+ * Explicit exact-string overrides for specific phonics card IDs (verified by ear with Eve + eleven_v4 English lock).
  */
-export const PHONICS_CARD_EXACT_TTS_OVERRIDES: Record<string, string> = {
-  "p2:s": "sss for sun",
-  "p2:t": "tuh for tree",
-  "p2:f": "fff for fish",
+export const PHONICS_CARD_EXACT_TTS_OVERRIDES: Record<
+  string,
+  {
+    text: string;
+    modelOverride?: "eleven_v4";
+    applyTextNormalization?: "auto" | "on" | "off";
+  }
+> = {
+  "p2:s": {
+    text: "ssss, for sun",
+    modelOverride: "eleven_v4",
+    applyTextNormalization: "off",
+  },
+  "p2:t": {
+    text: "tuh for tree",
+    modelOverride: "eleven_v4",
+  },
+  "p2:f": {
+    text: "ffff, for fish",
+    modelOverride: "eleven_v4",
+    applyTextNormalization: "off",
+  },
+  "p2:i": {
+    text: "ih for in",
+    modelOverride: "eleven_v4",
+  },
+  "p2:k": {
+    text: "kuh for key",
+    modelOverride: "eleven_v4",
+  },
+  "p2:u": {
+    text: "uh for up",
+    modelOverride: "eleven_v4",
+  },
 };
 
 /**
@@ -466,6 +500,8 @@ export function buildStaticAudioCatalog(): StaticAudioSpec[] {
     displayText: string;
     explicitTtsOverride?: string;
     extraAliases?: string[];
+    modelOverride?: "eleven_v4";
+    applyTextNormalization?: "auto" | "on" | "off";
   }): StaticAudioSpec {
     const lookupKey = normalizeAudioLookupKey(params.displayText, params.context);
     const existing = byLookupKey.get(lookupKey);
@@ -515,6 +551,8 @@ export function buildStaticAudioCatalog(): StaticAudioSpec[] {
       ttsText,
       hasOverride,
       audioPath: `/audio/${id}.mp3`,
+      modelOverride: params.modelOverride,
+      applyTextNormalization: params.applyTextNormalization,
     };
     byLookupKey.set(lookupKey, spec);
     return spec;
@@ -566,7 +604,7 @@ export function buildStaticAudioCatalog(): StaticAudioSpec[] {
     const isPhase2 = item.phase === 2;
     const exactCardOverride = PHONICS_CARD_EXACT_TTS_OVERRIDES[item.key];
     const cardTts =
-      exactCardOverride ??
+      exactCardOverride?.text ??
       (isPhase2
         ? `${cue}, for ${item.exampleWord}.`
         : `${cue}, as in ${item.exampleWord}.`);
@@ -578,6 +616,8 @@ export function buildStaticAudioCatalog(): StaticAudioSpec[] {
       displayText: item.spokenPrompt,
       explicitTtsOverride: cardTts,
       extraAliases: [item.mnemonic],
+      modelOverride: exactCardOverride?.modelOverride,
+      applyTextNormalization: exactCardOverride?.applyTextNormalization,
     });
 
     // Listen & Match "Find ..." prompt
@@ -587,10 +627,12 @@ export function buildStaticAudioCatalog(): StaticAudioSpec[] {
       context: "aac",
       displayText: `Find ${item.spokenPrompt}`,
       explicitTtsOverride: exactCardOverride
-        ? `Find ${exactCardOverride}`
+        ? `Find ${exactCardOverride.text}`
         : isPhase2
         ? `Find ${cue}, for ${item.exampleWord}.`
         : `Find ${cue}, as in ${item.exampleWord}.`,
+      modelOverride: exactCardOverride?.modelOverride,
+      applyTextNormalization: exactCardOverride?.applyTextNormalization,
     });
 
     // Listen & Match celebration "Well done! That is ..."

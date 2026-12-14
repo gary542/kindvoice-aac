@@ -107,21 +107,33 @@ async function sleep(ms: number): Promise<void> {
 
 async function generateClipBuffer(
   client: ElevenLabsClient,
-  text: string
+  spec: StaticAudioSpec
 ): Promise<Buffer> {
+  const text = spec.ttsText;
+  const modelId = spec.modelOverride ?? ELEVENLABS_MODEL_ID;
+  const isV4 = modelId === "eleven_v4";
   const maxAttempts = 4;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
       const stream = await client.textToSpeech.convert(ELEVENLABS_VOICE_ID, {
         text,
-        modelId: ELEVENLABS_MODEL_ID,
+        modelId,
         outputFormat: ELEVENLABS_OUTPUT_FORMAT,
-        voiceSettings: {
-          stability: ELEVENLABS_VOICE_SETTINGS.stability,
-          similarityBoost: ELEVENLABS_VOICE_SETTINGS.similarityBoost,
-          style: ELEVENLABS_VOICE_SETTINGS.style,
-          useSpeakerBoost: ELEVENLABS_VOICE_SETTINGS.useSpeakerBoost,
-        },
+        ...(isV4 ? { languageCode: "en" } : {}),
+        ...(spec.applyTextNormalization
+          ? { applyTextNormalization: spec.applyTextNormalization }
+          : {}),
+        voiceSettings: isV4
+          ? {
+              stability: ELEVENLABS_VOICE_SETTINGS.stability,
+              similarityBoost: ELEVENLABS_VOICE_SETTINGS.similarityBoost,
+            }
+          : {
+              stability: ELEVENLABS_VOICE_SETTINGS.stability,
+              similarityBoost: ELEVENLABS_VOICE_SETTINGS.similarityBoost,
+              style: ELEVENLABS_VOICE_SETTINGS.style,
+              useSpeakerBoost: ELEVENLABS_VOICE_SETTINGS.useSpeakerBoost,
+            },
       });
       const buf = await streamToBuffer(stream as unknown as ReadableStream<Uint8Array>);
       if (buf.byteLength < 512) {
@@ -225,7 +237,7 @@ async function syncDatabase(specs: StaticAudioSpec[]): Promise<{
         spokenText: spec.ttsText,
         audioPath: ready ? spec.audioPath : null,
         voiceId: ELEVENLABS_VOICE_ID,
-        modelId: ELEVENLABS_MODEL_ID,
+        modelId: spec.modelOverride ?? ELEVENLABS_MODEL_ID,
         charCount: spec.ttsText.length,
       };
     });
@@ -437,7 +449,7 @@ async function main() {
         const tmpPath = `${diskPath}.tmp`;
 
         try {
-          const buf = await generateClipBuffer(client, spec.ttsText);
+          const buf = await generateClipBuffer(client, spec);
           fs.writeFileSync(tmpPath, buf);
           fs.renameSync(tmpPath, diskPath);
           completed++;
