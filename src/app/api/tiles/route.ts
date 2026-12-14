@@ -5,6 +5,7 @@ import { z } from "zod";
 import { getAuthenticatedSession, verifyChildOwnership } from "@/lib/api-auth";
 import { getDb, aacTile } from "@/db";
 import { getDefaultTileAudioSpec } from "@/data/static-audio-catalog";
+import { resolveOrSynthesizeCustomEveAudio } from "@/lib/elevenlabs-server";
 
 const createTileSchema = z.object({
   childId: z.string().min(1),
@@ -89,6 +90,25 @@ export async function POST(request: NextRequest) {
     );
 
   const resolvedAudio = getDefaultTileAudioSpec(parsed.data.spokenText);
+  let audioPath = parsed.data.audioPath ?? resolvedAudio.audioPath;
+
+  // If this is a custom word not in `/public/audio/`, pre-generate & cache an Eve MP3 once
+  if (!audioPath && !parsed.data.audioPathname) {
+    try {
+      const custom = await resolveOrSynthesizeCustomEveAudio({
+        text: parsed.data.spokenText,
+        context: "aac",
+        explicitOverride: parsed.data.spokenTextOverride ?? null,
+        userId: session.user.id,
+      });
+      if (custom.ok) {
+        audioPath = custom.audioUrl;
+      }
+    } catch {
+      // Never block tile creation if ElevenLabs is unavailable; client will fall back cleanly
+    }
+  }
+
   const [created] = await db
     .insert(aacTile)
     .values({
@@ -103,7 +123,7 @@ export async function POST(request: NextRequest) {
       symbolKey: parsed.data.symbolKey,
       imagePathname: parsed.data.imagePathname ?? null,
       audioPathname: parsed.data.audioPathname ?? null,
-      audioPath: parsed.data.audioPath ?? resolvedAudio.audioPath,
+      audioPath,
       targetBoard: parsed.data.targetBoard ?? null,
       position: parsed.data.position ?? existingOnBoard.length,
       isCorePinned: parsed.data.isCorePinned ?? false,
@@ -135,9 +155,62 @@ export async function PATCH(request: NextRequest) {
 
   const { id, childId, ...fields } = parsed.data;
   const db = getDb();
+
+  // When a parent edits `spokenText` (or `spokenTextOverride`), refresh `audioPath`
+  // so the edited tile immediately speaks in Eve's voice instead of the old word!
+  const updatePayload = { ...fields };
+  if (
+    (fields.spokenText !== undefined || fields.spokenTextOverride !== undefined) &&
+    fields.audioPath === undefined
+  ) {
+    const [existingTile] = await db
+      .select({
+        spokenText: aacTile.spokenText,
+        spokenTextOverride: aacTile.spokenTextOverride,
+        audioPathname: aacTile.audioPathname,
+      })
+      .from(aacTile)
+      .where(and(eq(aacTile.id, id), eq(aacTile.childId, childId)))
+      .limit(1);
+
+    const effectiveSpoken = fields.spokenText ?? existingTile?.spokenText;
+    const effectiveOverride =
+      fields.spokenTextOverride !== undefined
+        ? fields.spokenTextOverride
+        : existingTile?.spokenTextOverride ?? null;
+
+    if (effectiveSpoken && !fields.audioPathname && !existingTile?.audioPathname) {
+      const staticMatch = !effectiveOverride
+        ? getDefaultTileAudioSpec(effectiveSpoken)
+        : { audioPath: null, spokenTextOverride: effectiveOverride };
+
+      if (staticMatch.audioPath) {
+        updatePayload.audioPath = staticMatch.audioPath;
+        if (fields.spokenTextOverride === undefined) {
+          updatePayload.spokenTextOverride = staticMatch.spokenTextOverride;
+        }
+      } else {
+        updatePayload.audioPath = null;
+        try {
+          const custom = await resolveOrSynthesizeCustomEveAudio({
+            text: effectiveSpoken,
+            context: "aac",
+            explicitOverride: effectiveOverride,
+            userId: session.user.id,
+          });
+          if (custom.ok) {
+            updatePayload.audioPath = custom.audioUrl;
+          }
+        } catch {
+          // Non-fatal: client player will synthesize/fallback smoothly
+        }
+      }
+    }
+  }
+
   const [updated] = await db
     .update(aacTile)
-    .set(fields)
+    .set(updatePayload)
     .where(and(eq(aacTile.id, id), eq(aacTile.childId, childId)))
     .returning();
 

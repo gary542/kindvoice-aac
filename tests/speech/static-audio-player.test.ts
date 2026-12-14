@@ -207,7 +207,10 @@ describe("Static ElevenLabs Audio Playback Engine", () => {
     await new Promise((r) => setTimeout(r, 20));
 
     assert.equal(fetchCalls.length, 1);
-    assert.equal(fetchCalls[0], "/audio/tile-core-more.mp3");
+    assert.ok(
+      fetchCalls[0].startsWith("/audio/tile-core-more.mp3"),
+      `Expected /audio/tile-core-more.mp3, got ${fetchCalls[0]}`
+    );
     assert.ok(
       !fetchCalls.some((u) => u.includes("/api/tts")),
       "Runtime /api/tts call detected!"
@@ -280,5 +283,42 @@ describe("Static ElevenLabs Audio Playback Engine", () => {
     assert.equal(spokenUtterances[0], "water");
     assert.equal(speech.getLastPlaybackEvent()?.engine, "device-speech");
     assert.ok(cancelCount >= 1);
+  });
+
+  it("synthesizes brand-new custom words once via /api/audio/custom (Eve) and caches locally", async () => {
+    const speech = await import("@/lib/speech");
+    speech.resetSpeechStateForTests();
+
+    // First tap on a custom parent-added word fetches `/api/audio/custom`
+    speech.speakText("Trampoline park with Grandpa");
+    await new Promise((r) => setTimeout(r, 30));
+
+    assert.equal(fetchCalls.length, 1);
+    assert.equal(fetchCalls[0], "/api/audio/custom");
+    assert.equal(createdSources.length, 1);
+    assert.equal(createdSources[0].started, true);
+    assert.equal(speech.getLastPlaybackEvent()?.engine, "custom-eve-webaudio");
+
+    // Second tap hits L1 decoded memory buffer with ZERO additional network calls
+    speech.speakText("Trampoline park with Grandpa");
+    await new Promise((r) => setTimeout(r, 30));
+
+    assert.equal(fetchCalls.length, 1);
+    assert.equal(createdSources.length, 2);
+    assert.equal(speech.getLastPlaybackEvent()?.cacheStatus, "MEM-BUFFER-HIT");
+  });
+
+  it("falls back quietly to window.speechSynthesis when /api/audio/custom is offline", async () => {
+    fetchShouldFail = true;
+    const speech = await import("@/lib/speech");
+    speech.resetSpeechStateForTests();
+
+    speech.speakText("Brand new offline custom word");
+    await new Promise((r) => setTimeout(r, 30));
+
+    assert.equal(fetchCalls[0], "/api/audio/custom");
+    assert.equal(spokenUtterances.length, 1);
+    assert.equal(spokenUtterances[0], "Brand new offline custom word");
+    assert.equal(speech.getLastPlaybackEvent()?.engine, "device-speech");
   });
 });

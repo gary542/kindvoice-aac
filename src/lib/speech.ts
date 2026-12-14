@@ -9,6 +9,7 @@ import {
   type SpeechContext,
   type VoiceEngineMode,
 } from "@/lib/voice-config";
+import { normalizeAudioLookupKey } from "@/data/static-audio-catalog";
 import {
   STATIC_AUDIO_VOICE_ID,
   isStaticAudioPath,
@@ -35,6 +36,7 @@ export type SpeechPlaybackEngine =
   | "static-webaudio"
   | "static-webaudio-stitched"
   | "static-htmlaudio"
+  | "custom-eve-webaudio"
   | "custom-audio"
   | "device-speech";
 
@@ -43,6 +45,7 @@ export type SpeechCacheStatus =
   | "MEM-STITCH-HIT"
   | "CACHE-API-HIT"
   | "STATIC-FETCH"
+  | "CUSTOM-EVE-SYNTH"
   | "CUSTOM"
   | "DEVICE-FALLBACK";
 
@@ -387,17 +390,24 @@ export function hasMemoryCachedAudioPath(audioPath: string): boolean {
   return memoryBufferCache.has(audioPath);
 }
 
+function withAudioVersion(audioPath: string): string {
+  if (!audioPath.startsWith("/audio/")) return audioPath;
+  const sep = audioPath.includes("?") ? "&" : "?";
+  return `${audioPath}${sep}v=${encodeURIComponent(ACTIVE_VOICE_CONFIG.version)}`;
+}
+
 async function fetchStaticArrayBuffer(
   audioPath: string,
   signal?: AbortSignal
 ): Promise<{ bytes: ArrayBuffer; cacheStatus: "CACHE-API-HIT" | "STATIC-FETCH" } | null> {
   if (typeof window === "undefined") return null;
+  const versionedPath = withAudioVersion(audioPath);
 
   // 1. Check Browser Cache API first for instant offline reads
   if (typeof caches !== "undefined") {
     try {
       const cache = await caches.open(STATIC_AUDIO_CACHE);
-      const cached = await cache.match(audioPath);
+      const cached = await cache.match(versionedPath);
       if (cached && cached.ok) {
         const bytes = await cached.arrayBuffer();
         if (bytes.byteLength >= 512) {
@@ -411,7 +421,7 @@ async function fetchStaticArrayBuffer(
 
   // 2. Fetch static MP3 asset (served from SW cache offline or static CDN online)
   try {
-    const res = await fetch(audioPath, {
+    const res = await fetch(versionedPath, {
       method: "GET",
       cache: "force-cache",
       signal,
@@ -429,7 +439,7 @@ async function fetchStaticArrayBuffer(
       try {
         const cache = await caches.open(STATIC_AUDIO_CACHE);
         await cache.put(
-          audioPath,
+          versionedPath,
           new Response(bytes.slice(0), {
             status: 200,
             headers: { "Content-Type": "audio/mpeg" },
@@ -948,7 +958,7 @@ async function playStaticPathOrFallback(
 
     // 2. Pooled HTMLAudioElement fallback for browsers without Web Audio decode support
     const htmlOk = await playHtmlAudioGuarded(
-      audioPath,
+      withAudioVersion(audioPath),
       gen,
       {
         text: text.trim(),
@@ -1040,11 +1050,209 @@ async function playStitchedPathsOrFallback(
   }
 }
 
+async function playCustomEveApiOrFallback(
+  text: string,
+  opts: SpeechOptions,
+  gen: number,
+  tapTs: number
+): Promise<void> {
+  const context = opts.context ?? "aac";
+  const persona = getPersonaById(opts.voicePersona);
+  const playbackRate = computeClipPlaybackRate(opts);
+  const lookupKey = normalizeAudioLookupKey(text, context);
+  const cacheUrl = `/api/audio/custom/__cache__/${encodeURIComponent(lookupKey)}`;
+
+  // 1. Instant L1 decoded memory buffer hit for repeated custom phrases
+  const memBuf = memoryBufferCache.get(cacheUrl);
+  if (memBuf) {
+    const ok = await playAudioBufferGuarded(
+      memBuf,
+      gen,
+      {
+        text: text.trim(),
+        preparedText: text.trim(),
+        context,
+        personaId: persona.id,
+        engine: "custom-eve-webaudio",
+        voiceId: STATIC_VOICE_CANONICAL_ID,
+        cacheStatus: "MEM-BUFFER-HIT",
+      },
+      tapTs,
+      playbackRate,
+      opts.onEnd
+    );
+    if (ok || gen !== speechGeneration) return;
+  }
+
+  // 2. Check Browser Cache API so previously played custom words work offline too
+  const ctx = getSharedAudioContext();
+  if (ctx && typeof caches !== "undefined") {
+    try {
+      const cache = await caches.open(STATIC_AUDIO_CACHE);
+      const cached = await cache.match(cacheUrl);
+      if (cached && cached.ok) {
+        const bytes = await cached.arrayBuffer();
+        if (bytes.byteLength >= 512 && gen === speechGeneration) {
+          const decoded = await ctx.decodeAudioData(bytes.slice(0));
+          if (decoded && decoded.length > 0) {
+            setMemoryBuffer(cacheUrl, decoded);
+            const ok = await playAudioBufferGuarded(
+              decoded,
+              gen,
+              {
+                text: text.trim(),
+                preparedText: text.trim(),
+                context,
+                personaId: persona.id,
+                engine: "custom-eve-webaudio",
+                voiceId: STATIC_VOICE_CANONICAL_ID,
+                cacheStatus: "CACHE-API-HIT",
+              },
+              tapTs,
+              playbackRate,
+              opts.onEnd
+            );
+            if (ok || gen !== speechGeneration) return;
+          }
+        }
+      }
+    } catch {
+      // Continue to server fetch
+    }
+  }
+
+  // 3. Call authenticated pay-once `/api/audio/custom` (Eve) with safety timeout
+  const controller = new AbortController();
+  activeAbortController = controller;
+  const timeoutId = setTimeout(() => {
+    try {
+      controller.abort();
+    } catch {
+      // Ignore
+    }
+  }, 4500);
+
+  try {
+    const res = await fetch("/api/audio/custom", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: text.trim(), context }),
+      signal: controller.signal,
+    });
+    clearTimeout(timeoutId);
+    if (gen !== speechGeneration) return;
+
+    if (res.ok) {
+      const contentType = (res.headers.get("content-type") ?? "").toLowerCase();
+      if (contentType.includes("application/json")) {
+        const data = (await res.json().catch(() => null)) as {
+          staticAudioPath?: string;
+        } | null;
+        if (data?.staticAudioPath && gen === speechGeneration) {
+          await playStaticPathOrFallback(
+            data.staticAudioPath,
+            text,
+            opts,
+            gen,
+            tapTs
+          );
+          return;
+        }
+      } else if (contentType.includes("audio")) {
+        const bytes = await res.arrayBuffer();
+        if (bytes.byteLength >= 512 && gen === speechGeneration) {
+          // Cache locally for instant offline replays
+          if (typeof caches !== "undefined") {
+            try {
+              const cache = await caches.open(STATIC_AUDIO_CACHE);
+              await cache.put(
+                cacheUrl,
+                new Response(bytes.slice(0), {
+                  status: 200,
+                  headers: { "Content-Type": "audio/mpeg" },
+                })
+              );
+            } catch {
+              // Ignore quota errors
+            }
+          }
+
+          if (ctx && typeof ctx.decodeAudioData === "function") {
+            try {
+              const decoded = await ctx.decodeAudioData(bytes.slice(0));
+              if (decoded && decoded.length > 0) {
+                setMemoryBuffer(cacheUrl, decoded);
+                const ok = await playAudioBufferGuarded(
+                  decoded,
+                  gen,
+                  {
+                    text: text.trim(),
+                    preparedText: text.trim(),
+                    context,
+                    personaId: persona.id,
+                    engine: "custom-eve-webaudio",
+                    voiceId: STATIC_VOICE_CANONICAL_ID,
+                    cacheStatus: "CUSTOM-EVE-SYNTH",
+                  },
+                  tapTs,
+                  playbackRate,
+                  opts.onEnd
+                );
+                if (ok || gen !== speechGeneration) return;
+              }
+            } catch {
+              // Fall through to HTMLAudio blob URL
+            }
+          }
+
+          if (typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
+            const blobUrl = URL.createObjectURL(
+              new Blob([bytes], { type: "audio/mpeg" })
+            );
+            const htmlOk = await playHtmlAudioGuarded(
+              blobUrl,
+              gen,
+              {
+                text: text.trim(),
+                preparedText: text.trim(),
+                context,
+                personaId: persona.id,
+                engine: "static-htmlaudio",
+                voiceId: STATIC_VOICE_CANONICAL_ID,
+                cacheStatus: "CUSTOM-EVE-SYNTH",
+              },
+              tapTs,
+              playbackRate,
+              () => {
+                URL.revokeObjectURL(blobUrl);
+                opts.onEnd?.();
+              }
+            );
+            if (htmlOk || gen !== speechGeneration) return;
+            URL.revokeObjectURL(blobUrl);
+          }
+        }
+      }
+    }
+  } catch {
+    clearTimeout(timeoutId);
+  } finally {
+    if (activeAbortController === controller) {
+      activeAbortController = null;
+    }
+  }
+
+  // 4. Quiet graceful fallback to Web Speech API only if offline or unavailable
+  if (gen === speechGeneration) {
+    speakWithDeviceFallbackGuarded(text, opts, gen, tapTs);
+  }
+}
+
 /**
  * Primary speech entry point used across every KindVoice screen.
  * Plays pre-generated static ElevenLabs MP3 clips with zero runtime API calls,
- * stop-before-play concurrency protection, mobile AudioContext unlock, and
- * quiet fallback to `window.speechSynthesis` only if a clip is missing or fails.
+ * synthesizes & caches brand-new custom words once via `/api/audio/custom` (Eve),
+ * and falls back quietly to `window.speechSynthesis` only if offline or unavailable.
  */
 export function speakText(text: string, opts: SpeechOptions = {}): void {
   const clean = text.trim();
@@ -1060,28 +1268,28 @@ export function speakText(text: string, opts: SpeechOptions = {}): void {
 
   const context = opts.context ?? "aac";
 
-  // 1. Direct DB-provided `audioPath` (e.g. `tile.audioPath`)
+  // 1. Direct DB-provided `audioPath` (static `/audio/...` or cached custom `/api/audio/custom?blob=...`)
   if (isStaticAudioPath(opts.audioPath)) {
     void playStaticPathOrFallback(opts.audioPath, clean, opts, gen, tapTs);
     return;
   }
 
-  // 2. Direct static manifest match (`/audio/<id>.mp3`)
+  // 2. Direct static manifest match (`/audio/<id>.mp3`) — zero API calls
   const directPath = resolveStaticAudioPath(clean, context);
   if (directPath) {
     void playStaticPathOrFallback(directPath, clean, opts, gen, tapTs);
     return;
   }
 
-  // 3. Composed multi-word sentence stitched seamlessly from static MP3 clips
+  // 3. Composed multi-word sentence stitched seamlessly from static MP3 clips — zero API calls
   const stitchedPaths = resolveSentenceStaticAudioPaths(clean, context);
   if (stitchedPaths && stitchedPaths.length >= 2) {
     void playStitchedPathsOrFallback(stitchedPaths, clean, opts, gen, tapTs);
     return;
   }
 
-  // 4. Quiet fallback to browser speechSynthesis for uncatalogued freeform text
-  speakWithDeviceFallbackGuarded(clean, opts, gen, tapTs);
+  // 4. Brand-new custom/edited text -> pay-once Eve synthesis (`/api/audio/custom`) with quiet fallback
+  void playCustomEveApiOrFallback(clean, opts, gen, tapTs);
 }
 
 /**

@@ -9,10 +9,8 @@ import {
   ELEVENLABS_VOICE_ID,
   ELEVENLABS_VOICE_NAME,
   ELEVENLABS_VOICE_SETTINGS,
-  buildCalmTtsText,
   buildStaticAudioCatalog,
   normalizeAudioLookupKey,
-  sanitizeAudioId,
   type StaticAudioSpec,
 } from "../src/data/static-audio-catalog";
 
@@ -144,66 +142,7 @@ async function generateClipBuffer(
 }
 
 async function loadCombinedCatalog(): Promise<StaticAudioSpec[]> {
-  const catalog = buildStaticAudioCatalog();
-  const byLookup = new Map<string, StaticAudioSpec>();
-  const usedIds = new Set<string>();
-
-  for (const spec of catalog) {
-    byLookup.set(spec.lookupKey, spec);
-    usedIds.add(spec.id);
-    for (const alias of spec.aliases) {
-      if (!byLookup.has(alias)) byLookup.set(alias, spec);
-    }
-  }
-
-  // Also include any custom rows currently stored in PostgreSQL `aac_tile`
-  const db = getDb();
-  const dbTiles = await db
-    .select({
-      id: aacTile.id,
-      boardKey: aacTile.boardKey,
-      label: aacTile.label,
-      spokenText: aacTile.spokenText,
-      spokenTextOverride: aacTile.spokenTextOverride,
-    })
-    .from(aacTile);
-
-  for (const row of dbTiles) {
-    const key = normalizeAudioLookupKey(row.spokenText, "aac");
-    if (!key || byLookup.has(key)) continue;
-
-    let id = sanitizeAudioId(`tile-custom-${row.boardKey}-${row.label}`);
-    if (!id || usedIds.has(id)) {
-      id = sanitizeAudioId(`tile-custom-${row.id}`);
-    }
-    let suffix = 2;
-    const base = id;
-    while (usedIds.has(id)) {
-      id = `${base}-${suffix++}`;
-    }
-    usedIds.add(id);
-
-    const ttsText = buildCalmTtsText(
-      row.spokenText,
-      "aac",
-      row.spokenTextOverride ?? undefined
-    );
-    const spec: StaticAudioSpec = {
-      id,
-      category: "tile",
-      context: "aac",
-      lookupKey: key,
-      aliases: [],
-      displayText: row.spokenText.trim(),
-      ttsText,
-      hasOverride: Boolean(row.spokenTextOverride),
-      audioPath: `/audio/${id}.mp3`,
-    };
-    catalog.push(spec);
-    byLookup.set(key, spec);
-  }
-
-  return catalog;
+  return buildStaticAudioCatalog();
 }
 
 function writeManifests(specs: StaticAudioSpec[]): void {
@@ -359,6 +298,7 @@ async function verifyAll(): Promise<boolean> {
     db
       .select({
         id: staticAudioClip.id,
+        category: staticAudioClip.category,
         displayText: staticAudioClip.displayText,
         audioPath: staticAudioClip.audioPath,
       })
@@ -367,9 +307,14 @@ async function verifyAll(): Promise<boolean> {
 
   let brokenTiles = 0;
   let nullTiles = 0;
+  let customBlobTiles = 0;
   for (const t of tiles) {
     if (!t.audioPath) {
       nullTiles++;
+      continue;
+    }
+    if (t.audioPath.startsWith("/api/audio/custom?blob=")) {
+      customBlobTiles++;
       continue;
     }
     const diskPath = path.join(PUBLIC_DIR, t.audioPath.replace(/^\/+/, ""));
@@ -381,9 +326,14 @@ async function verifyAll(): Promise<boolean> {
 
   let brokenClips = 0;
   let nullClips = 0;
+  let customBlobClips = 0;
   for (const c of clips) {
     if (!c.audioPath) {
       nullClips++;
+      continue;
+    }
+    if (c.category === "custom" || c.audioPath.startsWith("tts-eve/")) {
+      customBlobClips++;
       continue;
     }
     const diskPath = path.join(PUBLIC_DIR, c.audioPath.replace(/^\/+/, ""));
@@ -395,13 +345,13 @@ async function verifyAll(): Promise<boolean> {
 
   console.log("\n=== Verification Summary ===");
   console.log(
-    `aac_tile rows:          ${tiles.length} total | ${tiles.length - nullTiles - brokenTiles} valid | ${nullTiles} null | ${brokenTiles} broken`
+    `aac_tile rows:          ${tiles.length} total | ${tiles.length - nullTiles - brokenTiles} valid (${customBlobTiles} custom blob) | ${nullTiles} null | ${brokenTiles} broken`
   );
   console.log(
-    `static_audio_clip rows: ${clips.length} total | ${clips.length - nullClips - brokenClips} valid | ${nullClips} null | ${brokenClips} broken`
+    `static_audio_clip rows: ${clips.length} total | ${clips.length - nullClips - brokenClips} valid (${customBlobClips} custom blob) | ${nullClips} null | ${brokenClips} broken`
   );
 
-  return brokenTiles === 0 && nullTiles === 0 && brokenClips === 0 && nullClips === 0;
+  return brokenTiles === 0 && brokenClips === 0 && nullClips === 0;
 }
 
 async function main() {

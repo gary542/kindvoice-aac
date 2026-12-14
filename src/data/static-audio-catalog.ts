@@ -187,6 +187,15 @@ export const PHONICS_INLINE_CUE: Record<string, string> = {
 };
 
 /**
+ * Explicit exact-string overrides for specific phonics card IDs (QA tuned in ElevenLabs).
+ */
+export const PHONICS_CARD_EXACT_TTS_OVERRIDES: Record<string, string> = {
+  "p2:s": "sss for sun",
+  "p2:t": "tuh for tree",
+  "p2:f": "fff for fish",
+};
+
+/**
  * Exact AAC phrase overrides for abbreviations, symbols, or pacing.
  */
 export const EXACT_PHRASE_TTS_OVERRIDES: Record<string, string> = {
@@ -555,9 +564,12 @@ export function buildStaticAudioCatalog(): StaticAudioSpec[] {
   for (const item of PHONICS_ITEMS) {
     const cue = PHONICS_INLINE_CUE[item.grapheme.toLowerCase()] ?? item.pureSoundPrompt;
     const isPhase2 = item.phase === 2;
-    const cardTts = isPhase2
-      ? `${cue}, for ${item.exampleWord}.`
-      : `${cue}, as in ${item.exampleWord}.`;
+    const exactCardOverride = PHONICS_CARD_EXACT_TTS_OVERRIDES[item.key];
+    const cardTts =
+      exactCardOverride ??
+      (isPhase2
+        ? `${cue}, for ${item.exampleWord}.`
+        : `${cue}, as in ${item.exampleWord}.`);
 
     register({
       preferredId: `phonics-card-${item.key}`,
@@ -574,7 +586,9 @@ export function buildStaticAudioCatalog(): StaticAudioSpec[] {
       category: "phonics_game",
       context: "aac",
       displayText: `Find ${item.spokenPrompt}`,
-      explicitTtsOverride: isPhase2
+      explicitTtsOverride: exactCardOverride
+        ? `Find ${exactCardOverride}`
+        : isPhase2
         ? `Find ${cue}, for ${item.exampleWord}.`
         : `Find ${cue}, as in ${item.exampleWord}.`,
     });

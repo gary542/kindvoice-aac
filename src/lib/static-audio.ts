@@ -85,10 +85,15 @@ export function resolveSentenceStaticAudioPaths(
 }
 
 /**
- * Checks whether a given audio path is a static local MP3 (`/audio/...`).
+ * Checks whether a given audio path is a static local MP3 (`/audio/...`)
+ * or a permanently cached custom Eve MP3 (`/api/audio/custom?blob=...`).
  */
 export function isStaticAudioPath(
   audioPath: string | null | undefined
 ): audioPath is string {
-  return Boolean(audioPath && audioPath.startsWith("/audio/"));
+  return Boolean(
+    audioPath &&
+      (audioPath.startsWith("/audio/") ||
+        audioPath.startsWith("/api/audio/custom?"))
+  );
 }

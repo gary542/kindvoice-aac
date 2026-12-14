@@ -1,6 +1,7 @@
 /* KindVoice AAC Offline Audio Service Worker */
-const AUDIO_CACHE_NAME = "kindvoice-audio-static-v1";
-const SHELL_CACHE_NAME = "kindvoice-shell-v1";
+const AUDIO_CACHE_VERSION = "eve-static-mp3-v2";
+const AUDIO_CACHE_NAME = `kindvoice-audio-static-${AUDIO_CACHE_VERSION}`;
+const SHELL_CACHE_NAME = "kindvoice-shell-v2";
 
 self.addEventListener("install", (event) => {
   self.skipWaiting();
@@ -28,8 +29,9 @@ self.addEventListener("install", (event) => {
         for (let i = 0; i < files.length; i += BATCH_SIZE) {
           const batch = files.slice(i, i + BATCH_SIZE);
           await Promise.all(
-            batch.map(async (url) => {
+            batch.map(async (rawUrl) => {
               try {
+                const url = `${rawUrl}?v=${encodeURIComponent(AUDIO_CACHE_VERSION)}`;
                 const existing = await audioCache.match(url);
                 if (!existing) {
                   const res = await fetch(url);
@@ -60,7 +62,7 @@ self.addEventListener("activate", (event) => {
             (key) =>
               key !== AUDIO_CACHE_NAME &&
               key !== SHELL_CACHE_NAME &&
-              !key.startsWith("kindvoice-static-audio-")
+              key !== `kindvoice-static-audio-${AUDIO_CACHE_VERSION}`
           )
           .map((key) => caches.delete(key))
       );
@@ -76,8 +78,11 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Cache-first for all pre-generated static `/audio/*` clips (100% offline playback!)
-  if (url.pathname.startsWith("/audio/")) {
+  // Cache-first for all pre-generated static `/audio/*` clips AND cached custom Eve clips!
+  if (
+    url.pathname.startsWith("/audio/") ||
+    (url.pathname === "/api/audio/custom" && url.searchParams.has("blob"))
+  ) {
     event.respondWith(
       (async () => {
         const cache = await caches.open(AUDIO_CACHE_NAME);
