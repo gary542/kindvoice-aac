@@ -1,7 +1,7 @@
 /* KindVoice AAC Offline Audio Service Worker */
-const AUDIO_CACHE_VERSION = "eve-static-mp3-v3";
+const AUDIO_CACHE_VERSION = "eve-static-mp3-v4";
 const AUDIO_CACHE_NAME = `kindvoice-audio-static-${AUDIO_CACHE_VERSION}`;
-const SHELL_CACHE_NAME = "kindvoice-shell-v3";
+const SHELL_CACHE_NAME = "kindvoice-shell-v4";
 
 self.addEventListener("install", (event) => {
   self.skipWaiting();

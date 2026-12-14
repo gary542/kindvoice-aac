@@ -190,7 +190,7 @@ describe("Static ElevenLabs Audio Playback Engine", () => {
 
     const stCard = catalog.find((c) => c.id === "phonics-card-p4-st");
     assert.ok(stCard, "Missing Phase 4 st phonics card");
-    assert.equal(stCard.ttsText, "sst, as in stop.");
+    assert.equal(stCard.ttsText, "ssst, as in stop");
 
     // Pronoun "I" and phonics letter "i" stay cleanly separated by lookupKey
     assert.equal(normalizeAudioLookupKey("I", "aac"), "aac:i");

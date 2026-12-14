@@ -227,6 +227,28 @@ export const PHONICS_CARD_EXACT_TTS_OVERRIDES: Record<
     text: "uh for up",
     modelOverride: "eleven_v4",
   },
+  // Phase 4 blends (verified by ear with Eve + eleven_v4 English lock)
+  "p4:st": {
+    text: "ssst, as in stop",
+    modelOverride: "eleven_v4",
+    applyTextNormalization: "off",
+  },
+  "p4:sn": {
+    text: "snuh, as in snack",
+    modelOverride: "eleven_v4",
+  },
+  "p4:fr": {
+    text: "fruh, as in frog",
+    modelOverride: "eleven_v4",
+  },
+  "p4:tr": {
+    text: "truh, as in tree",
+    modelOverride: "eleven_v4",
+  },
+  "p4:cl": {
+    text: "cluh, as in clap",
+    modelOverride: "eleven_v4",
+  },
 };
 
 /**

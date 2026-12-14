@@ -14,7 +14,7 @@ export interface VoicePersona {
 }
 
 export const ACTIVE_VOICE_CONFIG = {
-  version: "eve-static-mp3-v3",
+  version: "eve-static-mp3-v4",
   defaultPersonaId: "eve-static-calm",
   voiceName: "Eve",
   voiceId: "BZgkqPqms7Kj9ulSkVzn",
